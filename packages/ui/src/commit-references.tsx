@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Ref } from '@openkraken/ipc-contract';
 import { pointerMenuPoint, type MenuPoint } from './context-menu.js';
@@ -6,7 +6,7 @@ import { groupRefBadges } from './history-model.js';
 
 const PREVIEW_LIMIT = 3;
 
-export function CommitBadges({
+export const CommitBadges = memo(function CommitBadges({
   refs,
   oid,
   open,
@@ -18,14 +18,32 @@ export function CommitBadges({
   onBadgeContextMenu?: (reference: Ref, point?: MenuPoint) => void;
 }) {
   const { badges, overflow } = useMemo(() => groupRefBadges(refs, PREVIEW_LIMIT), [refs]);
-  const refByName = useMemo(() => new Map(refs.map((ref) => [ref.name, ref])), [refs]);
+  const refByName = useMemo(() => {
+    if (refs.length <= 1) return undefined;
+    const wanted = new Set<string>();
+    for (const badge of badges) for (const name of badge.names) wanted.add(name);
+    const found = new Map<string, Ref>();
+    for (let i = 0; i < refs.length && found.size < wanted.size; i++) {
+      const ref = refs[i]!;
+      if (wanted.has(ref.name)) found.set(ref.name, ref);
+    }
+    return found;
+  }, [badges, refs]);
   const count = refs.length;
   const preview = badges.map((badge) => {
-    const primary =
-      badge.names
-        .map((name) => refByName.get(name))
-        .find((ref): ref is Ref => ref?.kind === 'local') ??
-      badge.names.map((name) => refByName.get(name)).find((ref): ref is Ref => !!ref);
+    let primary: Ref | undefined;
+    if (refs.length === 1) {
+      primary = refs[0];
+    } else if (refByName) {
+      for (const name of badge.names) {
+        const found = refByName.get(name);
+        if (found?.kind === 'local') {
+          primary = found;
+          break;
+        }
+        if (found && !primary) primary = found;
+      }
+    }
     return (
       <b
         className={`badge ${badge.kind}`}
@@ -69,7 +87,7 @@ export function CommitBadges({
       </button>
     </span>
   );
-}
+});
 
 export function CommitReferencesDialog({
   oid,

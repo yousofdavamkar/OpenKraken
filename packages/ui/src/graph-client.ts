@@ -1,5 +1,5 @@
 import GraphWorker from '@openkraken/graph/worker?worker';
-import type { GraphRequest, GraphResponse } from '@openkraken/graph/engine';
+import type { GraphDocument, GraphRequest, GraphResponse } from '@openkraken/graph/engine';
 import { unpackLayout, type WorkerResponse } from '@openkraken/graph/layout-message';
 type Input = GraphRequest extends infer R
   ? R extends GraphRequest
@@ -18,7 +18,8 @@ function readReply(input: Input, reply: Exclude<WorkerResponse, { kind: 'error' 
   if (
     reply.kind !== 'packed-layout' ||
     input.method === 'search' ||
-    input.method === 'updateSearchDocument'
+    input.method === 'updateSearchDocument' ||
+    input.method === 'indexDocuments'
   )
     throw new Error('Incomplete graph layout');
 
@@ -42,6 +43,8 @@ export class GraphClient {
   private worker = new GraphWorker();
   private sequence = 0;
   private failure?: Error;
+  private deferredSearch: { generation: string; commits: GraphDocument[] }[] = [];
+  private searchTimer?: ReturnType<typeof setTimeout>;
   private pending = new Map<
     number,
     {
@@ -78,12 +81,46 @@ export class GraphClient {
   private stop(error: Error) {
     if (this.failure) return;
     this.failure = error;
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = undefined;
+    }
+    this.deferredSearch.length = 0;
     this.worker.terminate();
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(error);
     }
     this.pending.clear();
+  }
+  private flushDeferredSearch() {
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = undefined;
+    }
+    if (this.failure || !this.deferredSearch.length) return;
+    const batches = this.deferredSearch.splice(0);
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i]!;
+      const documents = batch.commits.map(({ oid, summary, body, author }) => ({
+        oid,
+        summary,
+        body,
+        author: { name: author.name, email: author.email },
+      }));
+      this.worker.postMessage({
+        id: 0,
+        generation: batch.generation,
+        method: 'indexDocuments',
+        documents,
+      });
+    }
+  }
+  private scheduleDeferredSearch(generation: string, commits: GraphDocument[], replace: boolean) {
+    if (replace) this.deferredSearch.length = 0;
+    this.deferredSearch.push({ generation, commits });
+    if (this.searchTimer !== undefined) clearTimeout(this.searchTimer);
+    this.searchTimer = setTimeout(() => this.flushDeferredSearch(), 180);
   }
   request(input: Input): Promise<GraphResponse> {
     if (this.failure) return Promise.reject(this.failure);
@@ -98,18 +135,27 @@ export class GraphClient {
       }, 30000);
       this.pending.set(id, { input, resolve, reject, timer });
       try {
-        if (input.method === 'search' || input.method === 'updateSearchDocument')
+        if (input.method === 'search' || input.method === 'updateSearchDocument') {
+          this.flushDeferredSearch();
           this.worker.postMessage({ ...input, id });
-        else {
-          const commits = input.commits.map(({ oid, parents, isStash, summary, body, author }) => ({
+        } else if (input.method === 'indexDocuments') {
+          this.worker.postMessage({ ...input, id });
+        } else if (input.deferSearch) {
+          this.worker.postMessage({ ...input, id });
+        } else {
+          // Send only topology fields for immediate lane layout; defer large commit
+          // bodies for background search indexing until after first paint settles.
+          const commits = input.commits.map(({ oid, parents, isStash }) => ({
             oid,
             parents,
             isStash,
-            summary,
-            body,
-            author: { name: author.name, email: author.email },
           }));
-          this.worker.postMessage({ ...input, id, commits });
+          this.worker.postMessage({ ...input, id, commits, deferSearch: true });
+          this.scheduleDeferredSearch(
+            input.generation,
+            input.commits,
+            input.method === 'reset' || input.method === 'refresh',
+          );
         }
       } catch (error) {
         // A synchronous clone failure never reaches the worker or advances its generation.

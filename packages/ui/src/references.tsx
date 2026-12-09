@@ -252,19 +252,20 @@ export function ReferenceActions({
   reference: Ref;
   onReview: (review: ReferenceReview) => void;
 }) {
-  const { busy: active, syncing, snapshot } = useRepository();
-  const busy = syncing ? undefined : active;
+  const repoId = useRepository((state) => state.snapshot?.repository.id);
+  const isBare = useRepository((state) => state.snapshot?.repository.isBare ?? false);
+  const busy = useRepository((state) => (state.syncing ? undefined : state.busy));
   const [error, setError] = useState<string>();
-  if (reference.kind === 'local' && snapshot)
+  if (reference.kind === 'local' && repoId)
     return (
       <>
         <button
-          disabled={!!busy || reference.isHead || snapshot.repository.isBare}
+          disabled={!!busy || reference.isHead || isBare}
           aria-label={`Switch to ${reference.shortName}`}
           title={reference.isHead ? 'Current branch' : 'Switch'}
           onClick={() => {
             setError(undefined);
-            void executeReference(snapshot.repository.id, {
+            void executeReference(repoId, {
               action: 'checkoutBranch',
               name: reference.shortName,
               expected: reference.target,

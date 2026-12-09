@@ -17,6 +17,16 @@ const diskSchema = z
   .strict();
 const maxBytes = 256 * 1024;
 
+const nonBlockingCompletion = new Set<string>([
+  'open',
+  'reopenRepository',
+  'openDiscoveredRepository',
+  'repositoryLinkOpen',
+  'openSubmodule',
+  'openWorktree',
+  'refresh',
+]);
+
 export class ActivityLog {
   private file: string;
   private entries: ActivityEntry[] = [];
@@ -168,7 +178,7 @@ export class ActivityLog {
       entry.outcome = outcome;
       entry.finishedAt = Date.now();
       this.save({ id: entry.id, action: entry.action, outcome });
-      await this.writes;
+      if (!nonBlockingCompletion.has(request.method)) await this.writes;
     }
   }
 }

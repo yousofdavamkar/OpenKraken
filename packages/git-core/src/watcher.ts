@@ -65,19 +65,40 @@ export function classifyPath(repo: Repository, path: string): RefreshDomain[] {
   return !repo.isBare && within(repo.path, path) !== undefined ? ['status'] : [];
 }
 const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
-function* snapshotReferenceLines(refs: readonly Ref[]) {
-  for (const ref of refs) {
-    const upstream = ref.upstream;
-    let track = '';
-    if (upstream?.gone) track = '[gone]';
-    else if (upstream && (upstream.ahead || upstream.behind)) {
-      const counts = [];
-      if (upstream.ahead) counts.push(`ahead ${upstream.ahead}`);
-      if (upstream.behind) counts.push(`behind ${upstream.behind}`);
-      track = '[' + counts.join(', ') + ']';
-    }
-    yield `${ref.name}\0${ref.target}\0${upstream?.ref ?? ''}\0${track}`;
+function snapshotReferenceLine(ref: Ref) {
+  const upstream = ref.upstream;
+  if (!upstream) return `${ref.name}\0${ref.target}\0\0`;
+  let track = '';
+  if (upstream.gone) track = '[gone]';
+  else if (upstream.ahead || upstream.behind) {
+    const counts = [];
+    if (upstream.ahead) counts.push(`ahead ${upstream.ahead}`);
+    if (upstream.behind) counts.push(`behind ${upstream.behind}`);
+    track = '[' + counts.join(', ') + ']';
   }
+  return `${ref.name}\0${ref.target}\0${upstream.ref}\0${track}`;
+}
+function* snapshotReferenceLines(refs: readonly Ref[]) {
+  for (let i = 0; i < refs.length; i++) yield snapshotReferenceLine(refs[i]!);
+}
+function captureReferenceSnapshot(refs: readonly Ref[]) {
+  const names = new Array<string>(refs.length);
+  const targets = new Array<string>(refs.length);
+  let upstreamLines: Map<number, string> | undefined;
+  for (let i = 0; i < refs.length; i++) {
+    const ref = refs[i]!;
+    names[i] = ref.name;
+    targets[i] = ref.target;
+    if (ref.upstream) {
+      upstreamLines ??= new Map();
+      upstreamLines.set(i, snapshotReferenceLine(ref));
+    }
+  }
+  return function* () {
+    for (let i = 0; i < names.length; i++) {
+      yield upstreamLines?.get(i) ?? `${names[i]!}\0${targets[i]!}\0\0`;
+    }
+  };
 }
 
 function referenceHashes(lines: Iterable<string>, nativeBytes?: Buffer) {
@@ -169,10 +190,10 @@ export class RepositoryWatcher {
       if (!this.closed && metadata && statusHash) {
         if (snapshot.refs.length >= 10000) {
           // Keep the captured values independent of both Git and the returned snapshot.
-          const lines = Array.from(snapshotReferenceLines(snapshot.refs));
+          const lines = captureReferenceSnapshot(snapshot.refs);
           const worktrees = structuredClone(snapshot.worktrees);
           this.initialBaseline = () =>
-            this.hashes(referenceHashes(lines), metadata, statusHash, worktrees);
+            this.hashes(referenceHashes(lines()), metadata, statusHash, worktrees);
         } else {
           this.baseline = this.hashes(
             referenceHashes(snapshotReferenceLines(snapshot.refs)),

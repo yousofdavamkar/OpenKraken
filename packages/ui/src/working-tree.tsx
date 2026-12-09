@@ -36,8 +36,9 @@ const FileComparisonDialog = lazy(() =>
   import('./file-comparison.js').then((module) => ({ default: module.FileComparisonDialog })),
 );
 export function WorkingTreePanel() {
-  const { snapshot, busy: active, syncing, workingState: state } = useRepository();
-  const busy = syncing ? undefined : active;
+  const snapshot = useRepository((s) => s.snapshot);
+  const busy = useRepository((s) => (s.syncing ? undefined : s.busy));
+  const state = useRepository((s) => s.workingState);
   const [comparison, setComparison] = useState<WorkingComparisonOptions>();
   const [draftCheckout, setDraftCheckout] = useState<string>();
   const [editorPath, setEditorPath] = useState<string>();

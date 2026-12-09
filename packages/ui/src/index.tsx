@@ -66,18 +66,14 @@ function App() {
     initializeAiAssistant();
     initializeAgentStatus();
   }, []);
-  const {
-    snapshot,
-    busy: active,
-    syncing,
-    paging,
-    detail,
-    setDetail,
-    error,
-    run,
-    cancel,
-  } = useRepository();
-  const busy = syncing ? undefined : active;
+  const snapshot = useRepository((s) => s.snapshot);
+  const busy = useRepository((s) => (s.syncing ? undefined : s.busy));
+  const paging = useRepository((s) => s.paging);
+  const detail = useRepository((s) => s.detail);
+  const setDetail = useRepository((s) => s.setDetail);
+  const error = useRepository((s) => s.error);
+  const run = useRepository((s) => s.run);
+  const cancel = useRepository((s) => s.cancel);
   const [init, setInit] = useState(false);
   const repositoryOpen = !!snapshot;
   useEffect(() => {

@@ -3,9 +3,19 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createFixture, fixtureGit } from '../test-fixtures/src/index.js';
-import { samplePackedRefs, ReferenceReader } from './src/reference-reader.js';
-import { RefsParser, REF_FORMAT, REF_DIRECT_FORMAT } from './src/parsers.js';
+import { samplePackedRefs, ReferenceReader, type PackedRefSample } from './src/reference-reader.js';
+import {
+  RefsParser,
+  REF_FORMAT,
+  REF_DIRECT_FORMAT,
+  type PrebuiltPackedRefs,
+} from './src/parsers.js';
 import { GitError, locateGit, runGit } from './src/runner.js';
+import {
+  encodeSnapshotBodies,
+  prepareSnapshotBodies,
+  validatePackedCompactRefs,
+} from '@openkraken/ipc-contract';
 
 const root = mkdtempSync(join(tmpdir(), 'openkraken-ref-reader-'));
 const git = await locateGit();
@@ -1121,5 +1131,299 @@ describe('sparse annotated refs among distinct packed targets', () => {
       peeled: tree,
       peeledType: 'tree',
     });
+  });
+});
+
+describe('partitioned direct reference reads', () => {
+  const cwd = join(root, 'partitioned-direct');
+  let commits: string[];
+  let sortedNames: string[];
+  let baseSample: PackedRefSample;
+
+  beforeAll(async () => {
+    createFixture(cwd, 'linear', 64);
+    fixtureGit(cwd, ['tag', '-d', 'annotated']);
+    fixtureGit(cwd, ['config', '--unset', 'branch.main.merge']);
+    commits = fixtureGit(cwd, ['rev-list', '--max-count=64', 'HEAD']).split('\n');
+    const commands = Array.from(
+      { length: 240 },
+      (_, i) =>
+        `create refs/tags/part-${String(i).padStart(4, '0')} ${commits[i % commits.length]}\n`,
+    );
+    fixtureGit(cwd, ['update-ref', '--stdin'], commands.join(''));
+    fixtureGit(cwd, ['tag', '-a', 'part-0120-ann', '-m', 'Annotated mid-partition', 'HEAD~5']);
+    fixtureGit(cwd, ['pack-refs', '--all']);
+    const refs = await nativeRefs(cwd);
+    sortedNames = refs.map((ref) => ref.name);
+    const m1 = 80;
+    const m2 = 160;
+    baseSample = {
+      repeatedTargets: false,
+      manyBranches: true,
+      annotationNames: ['refs/tags/part-0120-ann'],
+      packedRows: sortedNames.length,
+      partitions: {
+        markers: [sortedNames[m1 - 1]!, sortedNames[m2 - 1]!],
+        counts: [m1, m2 - m1],
+      },
+    };
+  });
+
+  test('samplePackedRefs extracts exact multi-window partitions with bounded 256 KiB buffers', async () => {
+    const dir = join(root, 'packed-partitions-sample');
+    mkdirSync(dir, { recursive: true });
+    const lines = ['# pack-refs with: peeled fully-peeled sorted\n'];
+    const totalRows = 17000;
+    for (let i = 0; i < totalRows; i++) {
+      const oid = i.toString(16).padStart(40, '0');
+      const suffix = i === 4200 ? '日本語-boundary' : String(i).padStart(5, '0');
+      lines.push(`${oid} refs/tags/p-${String(i).padStart(5, '0')}-${suffix}\n`);
+      if (i === 12000) {
+        lines.push(`^${'f'.repeat(40)}\n`);
+        lines.push('\n');
+        lines.push('# stray comment line\n');
+      }
+    }
+    writeFileSync(join(dir, 'packed-refs'), lines.join(''));
+    const allocation = vi.spyOn(Buffer, 'allocUnsafe');
+    try {
+      const sample = await samplePackedRefs(dir, 4);
+      const largest = Math.max(0, ...allocation.mock.calls.map(([bytes]) => bytes));
+      expect(largest).toBeLessThanOrEqual(256 * 1024);
+      expect(sample.repeatedTargets).toBe(false);
+      expect(sample.packedRows).toBe(totalRows);
+      expect(sample.annotationNames).toEqual(['refs/tags/p-12000-12000']);
+      expect(sample.partitions).toBeDefined();
+      const { markers, counts } = sample.partitions!;
+      expect(markers.length).toBeGreaterThanOrEqual(1);
+      expect(counts).toHaveLength(markers.length);
+      for (let i = 1; i < markers.length; i++) {
+        expect(Buffer.compare(Buffer.from(markers[i - 1]!), Buffer.from(markers[i]!))).toBeLessThan(
+          0,
+        );
+      }
+      const prefixCount = counts.reduce((sum, n) => sum + n, 0);
+      expect(prefixCount).toBeGreaterThan(0);
+      expect(prefixCount).toBeLessThan(totalRows);
+    } finally {
+      allocation.mockRestore();
+    }
+  });
+
+  test('partitioned direct read matches nativeRefs and builds exact PrebuiltPackedRefs', async () => {
+    const calls: string[][] = [];
+    const reader = new ReferenceReader((args, options) => {
+      calls.push(args);
+      return runGit(git.path, args, options);
+    });
+    let capturedPrebuilt: PrebuiltPackedRefs | undefined;
+    let spawnedCalls = 0;
+    const preloaded = reader.preloadTagSample(cwd, new AbortController().signal, [
+      'refs/tags/part-0120-ann',
+    ]);
+    const refs = await reader.read(
+      cwd,
+      undefined,
+      baseSample,
+      undefined,
+      Promise.resolve(true),
+      (_refs, prebuilt) => {
+        capturedPrebuilt = prebuilt;
+      },
+      undefined,
+      () => {
+        spawnedCalls++;
+      },
+      preloaded,
+    );
+    const expected = await nativeRefs(cwd);
+    expect(refs).toEqual(expected);
+    if (modern) {
+      expect(spawnedCalls).toBe(1);
+      expect(calls.filter(paged)).toHaveLength(3);
+      // Preloaded tag sample avoided a duplicate --count=128 call inside read().
+      expect(calls.filter((args) => args.includes('--count=128'))).toHaveLength(1);
+      expect(capturedPrebuilt).toBeDefined();
+      expect(capturedPrebuilt!.refCount).toBe(refs.length);
+      const assembled = capturedPrebuilt!.tokenChunks.map((chunk) => chunk.join('\0')).join('\0');
+      expect(
+        validatePackedCompactRefs(assembled, capturedPrebuilt!.richRefs.length, refs.length),
+      ).toBe(true);
+      const encoded = encodeSnapshotBodies({
+        kind: 'packedCompactSnapshot',
+        snapshot: {
+          cursor: '00000000-0000-4000-8000-000000000001',
+          packedRefs: assembled,
+          richRefs: capturedPrebuilt!.richRefs,
+          refCount: refs.length,
+          commits: [],
+          hasMore: false,
+          elapsedMs: 1,
+          view: { hiddenRefs: [] },
+          status: { entries: [], ahead: 0, behind: 0 },
+          repository: {
+            id: 'a'.repeat(64),
+            path: cwd,
+            gitDir: join(cwd, '.git'),
+            commonDir: join(cwd, '.git'),
+            isBare: false,
+            isShallow: false,
+            isSparse: false,
+            head: { kind: 'branch', ref: 'refs/heads/main', oid: commits[0]! },
+            state: 'clean',
+          },
+        },
+      });
+      const prepared = prepareSnapshotBodies(encoded);
+      if (prepared.kind !== 'snapshot') throw new Error('Expected prepared snapshot');
+      expect(prepared.expandRefs()).toStrictEqual(refs);
+      expect(
+        capturedPrebuilt!.richRefs.some(
+          (ref) => ref.name === 'refs/tags/part-0120-ann' && ref.peeledType === 'commit',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test('loose additions, deleted markers, and partition overflow (> 64) preserve exact refs', async () => {
+    const looseAdded = 'refs/tags/part-0050-loose';
+    const deletedMarker = baseSample.partitions!.markers[0]!;
+    const deletedTarget = fixtureGit(cwd, ['rev-parse', deletedMarker]);
+    fixtureGit(cwd, ['update-ref', looseAdded, commits[1]!]);
+    fixtureGit(cwd, ['update-ref', '-d', deletedMarker]);
+    try {
+      const reader = new ReferenceReader((args, options) => runGit(git.path, args, options));
+      expect(await reader.read(cwd, undefined, baseSample)).toEqual(await nativeRefs(cwd));
+      // Overflow partition 0 past the +64 slack limit so partition 0 rejects and falls back.
+      const overflowNames = Array.from(
+        { length: 70 },
+        (_, i) => `refs/tags/part-0000-extra-${String(i).padStart(2, '0')}`,
+      );
+      fixtureGit(
+        cwd,
+        ['update-ref', '--stdin'],
+        overflowNames.map((name) => `create ${name} ${commits[2]!}\n`).join(''),
+      );
+      try {
+        const calls: string[][] = [];
+        const fallbackReader = new ReferenceReader(
+          (args, options) => {
+            calls.push(args);
+            return runGit(git.path, args, options);
+          },
+          { pagingSupported: modern },
+        );
+        const refs = await fallbackReader.read(cwd, undefined, baseSample);
+        expect(refs).toEqual(await nativeRefs(cwd));
+        if (modern) {
+          expect(calls.filter(paged)).toHaveLength(3);
+          expect(
+            calls.filter(
+              (args) =>
+                args[0] === 'for-each-ref' &&
+                !paged(args) &&
+                !args.includes('--count=1') &&
+                !args.includes('--count=128'),
+            ).length,
+          ).toBeGreaterThanOrEqual(1);
+        }
+      } finally {
+        fixtureGit(
+          cwd,
+          ['update-ref', '--stdin'],
+          overflowNames.map((name) => `delete ${name}\n`).join(''),
+        );
+      }
+    } finally {
+      fixtureGit(cwd, ['update-ref', '-d', looseAdded]);
+      fixtureGit(cwd, ['update-ref', deletedMarker, deletedTarget]);
+      fixtureGit(cwd, ['pack-refs', '--all']);
+    }
+  });
+
+  test('partitioned reads still reject a missing loose commit recorded in the commit-graph', async () => {
+    const tree = fixtureGit(cwd, ['rev-parse', 'HEAD^{tree}']);
+    const id = fixtureGit(cwd, ['commit-tree', tree, '-m', 'Missing commit in partition']);
+    const name = 'refs/tags/part-0040-missing';
+    fixtureGit(cwd, ['update-ref', name, id]);
+    fixtureGit(cwd, ['commit-graph', 'write', '--reachable']);
+    const object = join(cwd, '.git', 'objects', id.slice(0, 2), id.slice(2));
+    const saved = join(root, 'saved-partition-commit');
+    const reader = new ReferenceReader((args, options) => runGit(git.path, args, options), {
+      pagingSupported: modern,
+    });
+    try {
+      renameSync(object, saved);
+      try {
+        await expect(reader.read(cwd, undefined, baseSample)).rejects.toMatchObject({
+          code: 'GIT_FAILED',
+        });
+      } finally {
+        renameSync(saved, object);
+      }
+    } finally {
+      fixtureGit(cwd, ['update-ref', '-d', name]);
+    }
+  });
+
+  test('exitCode 129 during partitioned direct read disables paging and falls back cleanly', async () => {
+    const calls: string[][] = [];
+    const reader = new ReferenceReader(
+      (args, options) => {
+        calls.push(args);
+        if (paged(args)) {
+          return Promise.reject(new GitError('GIT_FAILED', 'unknown option --start-after', 129));
+        }
+        return runGit(git.path, args, options);
+      },
+      { pagingSupported: true },
+    );
+    const expected = await nativeRefs(cwd);
+    expect(await reader.read(cwd, undefined, baseSample)).toEqual(expected);
+    const firstPaged = calls.filter(paged).length;
+    expect(firstPaged).toBeGreaterThan(0);
+    // Subsequent call must remember pagingSupported === false and skip partitioned calls.
+    calls.length = 0;
+    expect(await reader.read(cwd, undefined, baseSample)).toEqual(expected);
+    expect(calls.filter(paged)).toHaveLength(0);
+  });
+
+  test('partitioned reads enforce shared maxBytes and re-read when upstreams appear concurrently', async () => {
+    const smallLimit = new ReferenceReader((args, options) => runGit(git.path, args, options), {
+      maxBytes: 2048,
+      pagingSupported: modern,
+    });
+    await expect(smallLimit.read(cwd, undefined, baseSample)).rejects.toMatchObject({
+      code: 'OUTPUT_LIMIT',
+    });
+
+    // Simulate a branch upstream configured right after the precheck passes.
+    let rechecks = 0;
+    const calls: string[][] = [];
+    const reader = new ReferenceReader(
+      (args, options) => {
+        calls.push(args);
+        if (args[0] === 'config' && args.includes('^branch\\..*\\.merge$')) {
+          rechecks++;
+          return Promise.resolve({
+            stdout: Buffer.from('branch.main.merge\n'),
+            stderr: '',
+            exitCode: 0,
+          });
+        }
+        return runGit(git.path, args, options);
+      },
+      { pagingSupported: modern },
+    );
+    const refs = await reader.read(cwd, undefined, baseSample, undefined, Promise.resolve(true));
+    expect(refs).toEqual(await nativeRefs(cwd));
+    expect(rechecks).toBe(1);
+    expect(
+      calls.some(
+        (args) =>
+          args[0] === 'for-each-ref' &&
+          args.some((arg) => arg.includes('%(upstream)') && arg.includes('%(upstream:track)')),
+      ),
+    ).toBe(true);
   });
 });

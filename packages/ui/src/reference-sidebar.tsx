@@ -134,31 +134,42 @@ function VirtualReferences({
   );
   const retain = reviewedName ?? focused;
   const focusedBlock = useMemo(() => (retain ? list.focusedBlock(retain) : -1), [list, retain]);
-  const getItemKey = useCallback(
+  const listGenRef = useRef(0);
+  const prevListRef = useRef(list);
+  if (prevListRef.current !== list) {
+    prevListRef.current = list;
+    listGenRef.current++;
+  }
+  const listKeyBase = listGenRef.current * 1048576;
+  const getItemKey = useCallback((index: number) => listKeyBase + index, [listKeyBase]);
+  const estimatedHeights = useRef(new Map<Ref['kind'], number>());
+  const estimateBlockSize = useCallback(
     (index: number) => {
       const section = list.section(index)!;
-      return section.collapsed
-        ? `section:${section.kind}`
-        : list.refs[blockStart(section, index)]!.name;
+      if (section.collapsed) return headingHeightEstimate;
+      const rowHeight = estimatedHeights.current.size
+        ? (estimatedHeights.current.get(section.kind) ?? rowHeightEstimate)
+        : rowHeightEstimate;
+      const heading = index === section.firstBlock && section.title ? headingHeightEstimate : 0;
+      return heading + blockLength(section, index) * rowHeight;
     },
     [list],
   );
-  const estimatedHeights = useRef(new Map<Ref['kind'], number>());
-  const virtual = useVirtualizer({
-    count: list.blocks,
-    getScrollElement: () => scroll.current,
-    getItemKey,
-    estimateSize: (index) => {
-      const section = list.section(index)!;
-      return (
-        (index === section.firstBlock && section.title ? headingHeightEstimate : 0) +
-        blockLength(section, index) *
-          (estimatedHeights.current.get(section.kind) ?? rowHeightEstimate)
-      );
-    },
-    measureElement: (element, entry, instance) => {
-      const height = measureElement(element, entry, instance);
+  const measureBlockElement = useCallback(
+    (
+      element: Element,
+      entry: ResizeObserverEntry | undefined,
+      instance: Parameters<typeof measureElement>[2],
+    ) => {
       const index = instance.indexFromElement(element);
+      // Avoid forcing a synchronous reflow during React commit when ResizeObserver will
+      // deliver borderBoxSize from the browser's single layout pass before paint.
+      if (!entry && typeof ResizeObserver !== 'undefined') {
+        return (
+          instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? estimateBlockSize(index)
+        );
+      }
+      const height = measureElement(element, entry, instance);
       const section = list.section(index);
       if (section && height > 0) {
         const heading = index === section.firstBlock && section.title ? headingHeightEstimate : 0;
@@ -168,12 +179,33 @@ function VirtualReferences({
       }
       return height;
     },
+    [estimateBlockSize, list],
+  );
+  const rangeExtractor = useCallback(
+    (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+      const base = defaultRangeExtractor(range);
+      if (focusedBlock < 0 || base.includes(focusedBlock)) return base;
+      return [...base, focusedBlock].sort((a, b) => a - b);
+    },
+    [focusedBlock],
+  );
+  const initialRect = useMemo(
+    () => ({
+      width: 240,
+      height: typeof window !== 'undefined' ? Math.max(320, window.innerHeight - 280) : 520,
+    }),
+    [],
+  );
+  const virtual = useVirtualizer({
+    count: list.blocks,
+    getScrollElement: () => scroll.current,
+    getItemKey,
+    estimateSize: estimateBlockSize,
+    measureElement: measureBlockElement,
+    initialRect,
     overscan: 1,
     // A focused action or its modal must survive scrolling offscreen.
-    rangeExtractor: (range) =>
-      [
-        ...new Set([...defaultRangeExtractor(range), ...(focusedBlock < 0 ? [] : [focusedBlock])]),
-      ].sort((a, b) => a - b),
+    rangeExtractor,
   });
   // One element measures all grid rows in a block. The controls share a parent
   // so React can preserve focus when a ref moves to another block.
@@ -283,15 +315,10 @@ function VirtualReferences({
 }
 
 export function ReferenceSidebar() {
-  const { snapshot, busy, syncing } = useRepository();
+  const snapshot = useRepository((s) => s.snapshot);
+  const busy = useRepository((s) => !!s.busy && !s.syncing);
   return (
-    snapshot && (
-      <RepositorySidebar
-        key={snapshot.repository.id}
-        snapshot={snapshot}
-        busy={!!busy && !syncing}
-      />
-    )
+    snapshot && <RepositorySidebar key={snapshot.repository.id} snapshot={snapshot} busy={busy} />
   );
 }
 

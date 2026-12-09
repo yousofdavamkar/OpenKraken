@@ -2908,8 +2908,9 @@ aside.refs h3.ref-section-heading::before {
   margin: 0;
 }
 .refs .ref-actions button {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
   padding: 0;
@@ -2919,7 +2920,9 @@ aside.refs h3.ref-section-heading::before {
   color: var(--muted);
   font-size: 0;
 }
-.refs .ref-actions button::before {
+.refs .ref:hover .ref-actions button::before,
+.refs .ref:focus-within .ref-actions button::before,
+.refs .ref-actions:has(> .error) button::before {
   content: '';
   width: 13px;
   height: 13px;

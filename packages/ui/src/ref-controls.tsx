@@ -3,12 +3,12 @@ import { useRepository } from './store.js';
 import { toggleHideRef, togglePinRef, toggleSoloRef } from './context-menu.js';
 
 export function RefControls({ reference }: { reference: Ref }) {
-  const { snapshot, busy: active, syncing, setView } = useRepository();
-  const busy = syncing ? undefined : active;
-  if (!snapshot || (reference.objectType !== 'commit' && reference.peeledType !== 'commit'))
+  const view = useRepository((state) => state.snapshot?.view);
+  const busy = useRepository((state) => (state.syncing ? undefined : state.busy));
+  const setView = useRepository((state) => state.setView);
+  if (!view || (reference.objectType !== 'commit' && reference.peeledType !== 'commit'))
     return null;
-  const view = snapshot.view,
-    name = reference.name;
+  const name = reference.name;
   const hidden = view.hiddenRefs.includes(name),
     solo = view.soloRef === name,
     pinned = view.pinnedRef === name;
