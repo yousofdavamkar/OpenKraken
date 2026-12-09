@@ -14,6 +14,7 @@ import { MergeRequestDetails } from './merge-request-details.js';
 import { PullChecks } from './pull-checks.js';
 import { MergePullRequest } from './pull-merge.js';
 import { CreatePullRequest } from './pull-create.js';
+import { ForkRepositoryDialog } from './fork-repository.js';
 import { ProviderRepositoryPicker } from './provider-repositories.js';
 import { ProviderPolling, pollNumberedPages, useProviderPoll } from './provider-polling.js';
 
@@ -517,6 +518,7 @@ function PullPages({
 function PullRequestDialog({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<RepositorySelection>();
+  const [forkOpen, setForkOpen] = useState(false);
   const [state, setState] = useState<ProviderPullListOptions['state']>('open');
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -546,6 +548,11 @@ function PullRequestDialog({ close }: { close: () => void }) {
                 setVersion((value) => value + 1);
               }}
             />
+            {(target.provider === 'github' || target.provider === 'gitlab') && (
+              <button type="button" onClick={() => setForkOpen(true)}>
+                {target.provider === 'gitlab' ? 'Fork project' : 'Fork repository'}
+              </button>
+            )}
             <button type="button" onClick={() => setTarget(undefined)}>
               Choose repository
             </button>
@@ -609,6 +616,15 @@ function PullRequestDialog({ close }: { close: () => void }) {
           >
             <PullPages target={target} state={state} />
           </ProviderPolling>
+          {forkOpen && target.provider !== 'bitbucket' && (
+            <ForkRepositoryDialog
+              accountId={target.accountId}
+              provider={target.provider}
+              origin={target.origin}
+              repository={target.repository}
+              close={() => setForkOpen(false)}
+            />
+          )}
         </>
       ) : (
         <ProviderRepositoryPicker

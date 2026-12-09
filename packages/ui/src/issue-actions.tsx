@@ -1,5 +1,5 @@
 import { ProviderDraftEncryptionUnavailable, useIssueDraft } from './review-draft.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   providerBitbucketIssueIntentSchema,
   providerBitbucketIssueKindSchema,
@@ -21,6 +21,7 @@ import {
   type ProviderIssueOptions,
   type ProviderIssuePage,
   type ProviderIssueWriteResult,
+  type ProviderMergeTemplates,
   type ProviderWriteBitbucketIssue,
   type ProviderWriteGitLabIssue,
   type ProviderWriteIssue,
@@ -43,6 +44,159 @@ type Inspection =
   | { kind: 'issues'; page: ProviderIssuePage }
   | { kind: 'comments'; page: ProviderIssueCommentsPage }
   | { kind: 'state'; issue: ProviderIssueDetails };
+function GitLabIssueTemplatePicker({
+  target,
+  currentBody,
+  disabled,
+  onReplaceBody,
+}: {
+  target: IssueTarget;
+  currentBody: string;
+  disabled: boolean;
+  onReplaceBody: (body: string) => void;
+}) {
+  const [templates, setTemplates] = useState<ProviderMergeTemplates>();
+  const [selectedKey, setSelectedKey] = useState('');
+  const [previewBody, setPreviewBody] = useState<string>();
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const loadList = async () => {
+    if (loading || disabled) return;
+    setLoading(true);
+    setError('');
+    setPreviewBody(undefined);
+    setConfirmReplace(false);
+    try {
+      const response = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'providerIssueTemplates',
+        accountId: target.accountId,
+        options: { repository: target.repository },
+      });
+      if (response.kind === 'providerIssueTemplates') {
+        setTemplates(response.templates);
+        setSelectedKey(response.templates.templates[0]?.key ?? '');
+      } else if (response.kind === 'error') {
+        setError(response.message);
+      }
+    } catch {
+      setError('GitLab issue templates could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadTemplate = async () => {
+    if (loading || disabled || !templates || !selectedKey) return;
+    setLoading(true);
+    setError('');
+    setConfirmReplace(false);
+    try {
+      const response = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'providerIssueTemplate',
+        accountId: target.accountId,
+        options: {
+          repository: target.repository,
+          revision: templates.revision,
+          key: selectedKey,
+        },
+      });
+      if (response.kind === 'providerIssueTemplate') {
+        setPreviewBody(response.template.body);
+      } else if (response.kind === 'error') {
+        setError(response.message);
+      }
+    } catch {
+      setError('The selected GitLab issue template could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <section aria-label="GitLab issue templates">
+      <button type="button" disabled={disabled || loading} onClick={() => void loadList()}>
+        {templates ? 'Reload issue templates' : 'Load issue templates'}
+      </button>
+      {templates &&
+        (templates.templates.length === 0 ? (
+          <p>No native issue templates found in this project.</p>
+        ) : (
+          <>
+            <label>
+              Issue template
+              <select
+                aria-label="Issue template"
+                disabled={disabled || loading}
+                value={selectedKey}
+                onChange={(event) => {
+                  setSelectedKey(event.target.value);
+                  setPreviewBody(undefined);
+                  setConfirmReplace(false);
+                }}
+              >
+                {templates.templates.map((entry) => (
+                  <option key={entry.key} value={entry.key}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={disabled || loading || !selectedKey}
+              onClick={() => void loadTemplate()}
+            >
+              Preview issue template
+            </button>
+          </>
+        ))}
+      {previewBody !== undefined && (
+        <section aria-label="Issue template preview">
+          <pre>{previewBody || 'Empty template'}</pre>
+          {confirmReplace ? (
+            <>
+              <p>Replace the current description with this template?</p>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  onReplaceBody(previewBody);
+                  setPreviewBody(undefined);
+                  setConfirmReplace(false);
+                }}
+              >
+                Confirm replace description
+              </button>
+              <button type="button" onClick={() => setConfirmReplace(false)}>
+                Keep current description
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                if (currentBody.trim()) setConfirmReplace(true);
+                else {
+                  onReplaceBody(previewBody);
+                  setPreviewBody(undefined);
+                }
+              }}
+            >
+              Apply issue template
+            </button>
+          )}
+        </section>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
 export function IssueActionDialog({
   target,
   intent,
@@ -541,17 +695,25 @@ export function IssueActionDialog({
           </>
         )}
         {gitlab && intent.action === 'create' && (
-          <label>
-            <input
-              disabled={uncertain}
-              type="checkbox"
-              checked={confidential}
-              onChange={(event) => {
-                edit({ confidential: event.target.checked });
-              }}
-            />{' '}
-            Confidential issue
-          </label>
+          <>
+            <GitLabIssueTemplatePicker
+              target={target}
+              currentBody={body}
+              disabled={!storage.ready || busy || !!prepared || !!result || uncertain}
+              onReplaceBody={(nextBody) => edit({ body: nextBody })}
+            />
+            <label>
+              <input
+                disabled={uncertain}
+                type="checkbox"
+                checked={confidential}
+                onChange={(event) => {
+                  edit({ confidential: event.target.checked });
+                }}
+              />{' '}
+              Confidential issue
+            </label>
+          </>
         )}
         {gitlab && intent.action === 'comment' && (
           <label>
@@ -850,6 +1012,278 @@ export function IssueAction({
           key={JSON.stringify([target.accountId, target.repository, intent])}
           target={target}
           intent={intent}
+          close={(changed) => {
+            setOpened(false);
+            finished(changed);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function GitLabEditIssueDialog({
+  target,
+  issue,
+  close,
+}: {
+  target: IssueTarget;
+  issue: Extract<ProviderIssueDetails, { provider: 'gitlab' }>;
+  close: (changed: boolean) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const descriptionId = useId();
+  const request = useRef<string | undefined>(undefined);
+  const [title, setTitle] = useState(issue.title);
+  const [body, setBody] = useState(issue.body);
+  const [labelsText, setLabelsText] = useState(issue.labels.join(', '));
+  const [assigneesText, setAssigneesText] = useState(issue.assignees.join(', '));
+  const [confidential, setConfidential] = useState(issue.confidential);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [preview, setPreview] = useState<ProviderGitLabIssueActionPreview>();
+  const [prepared, setPrepared] = useState<ProviderWriteGitLabIssue>();
+  const [result, setResult] = useState<ProviderIssueWriteResult>();
+  const [uncertain, setUncertain] = useState(false);
+  const [changed, setChanged] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    return () => {
+      if (request.current) void window.openkraken.cancel(request.current);
+    };
+  }, []);
+
+  const labels = labelsText
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const assignees = assigneesText
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const parsedIntent = providerGitLabIssueIntentSchema.safeParse({
+    action: 'edit',
+    repository: target.repository,
+    number: issue.number,
+    title,
+    body,
+    labels,
+    assignees,
+    confidential,
+  });
+
+  const review = async () => {
+    if (busy || request.current || !parsedIntent.success) return;
+    const id = crypto.randomUUID();
+    request.current = id;
+    setBusy(true);
+    setError('');
+    setPreview(undefined);
+    setPrepared(undefined);
+    try {
+      const response = await window.openkraken.request({
+        id,
+        method: 'providerGitLabIssueActionPreview',
+        accountId: target.accountId,
+        options: parsedIntent.data,
+      });
+      if (response.kind === 'providerGitLabIssueActionPreview') {
+        setPreview(response.preview);
+        setPrepared({ intent: parsedIntent.data, revision: response.preview.revision });
+      } else if (response.kind === 'error') {
+        setError(response.message);
+      } else if (response.kind === 'cancelled') {
+        setError('Issue edit review cancelled.');
+      }
+    } catch {
+      setError('The issue edit review could not be loaded.');
+    } finally {
+      request.current = undefined;
+      setBusy(false);
+    }
+  };
+
+  const submit = async () => {
+    if (busy || request.current || !prepared) return;
+    const id = crypto.randomUUID();
+    request.current = id;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await window.openkraken.request({
+        id,
+        method: 'providerWriteGitLabIssue',
+        accountId: target.accountId,
+        options: prepared,
+      });
+      if (response.kind === 'providerIssueWritten') {
+        setResult(response.result);
+        setChanged(true);
+      } else if (response.kind === 'error') {
+        setError(response.message);
+        setPrepared(undefined);
+        if (response.code === 'PROVIDER_WRITE_UNCERTAIN') {
+          setUncertain(true);
+          setChanged(true);
+        }
+      } else if (response.kind === 'cancelled') {
+        setError('Issue edit cancelled.');
+        setPrepared(undefined);
+      }
+    } catch {
+      setError('The issue edit result is unknown. Refresh the issue before trying again.');
+      setPrepared(undefined);
+      setUncertain(true);
+      setChanged(true);
+    } finally {
+      request.current = undefined;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className="reference-dialog issue-action-dialog"
+      aria-label="Edit GitLab issue"
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) close(changed);
+      }}
+    >
+      <h2>Edit issue #{issue.number}</h2>
+      <p>
+        {target.origin}/{target.repository.owner}/{target.repository.name}
+      </p>
+      <fieldset disabled={busy || !!prepared || !!result || uncertain}>
+        <legend>Issue metadata</legend>
+        <label>
+          Issue title
+          <input
+            required
+            maxLength={255}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+        <GitLabIssueTemplatePicker
+          target={target}
+          currentBody={body}
+          disabled={busy || !!prepared || !!result || uncertain}
+          onReplaceBody={setBody}
+        />
+        <label htmlFor={descriptionId}>Description</label>
+        <textarea
+          id={descriptionId}
+          rows={6}
+          maxLength={65536}
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+        />
+        <label>
+          Labels (comma-separated)
+          <input
+            maxLength={2048}
+            value={labelsText}
+            onChange={(event) => setLabelsText(event.target.value)}
+          />
+        </label>
+        <label>
+          Assignees (comma-separated usernames)
+          <input
+            maxLength={2048}
+            value={assigneesText}
+            onChange={(event) => setAssigneesText(event.target.value)}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={confidential}
+            onChange={(event) => setConfidential(event.target.checked)}
+          />{' '}
+          Confidential issue
+        </label>
+      </fieldset>
+      {prepared && preview && !result && (
+        <section aria-label="Confirm GitLab issue edit">
+          <h3>Review updated issue #{issue.number}</h3>
+          <p>Title: {title.trim()}</p>
+          <p>Labels: {labels.join(', ') || 'None'}</p>
+          <p>Assignees: {assignees.join(', ') || 'Unassigned'}</p>
+          <p>{confidential ? 'Confidential issue' : 'Non-confidential issue'}</p>
+          <pre>{body || 'No description'}</pre>
+        </section>
+      )}
+      {busy && !result && <p role="status">Working…</p>}
+      {error && <p role="alert">{error}</p>}
+      {result && result.kind === 'updated' && (
+        <p role="status">
+          Updated issue #{result.issue.number}: {result.issue.title}
+        </p>
+      )}
+      {uncertain && (
+        <p>
+          GitLab may have saved these issue changes. Close and refresh the issue before retrying.
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button type="button" disabled={busy} onClick={() => close(changed)}>
+          Close edit
+        </button>
+        {!result &&
+          !uncertain &&
+          (prepared ? (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPrepared(undefined);
+                  setPreview(undefined);
+                }}
+              >
+                Back to fields
+              </button>
+              <button type="button" disabled={busy} onClick={() => void submit()}>
+                Confirm issue edit
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || !parsedIntent.success}
+              onClick={() => void review()}
+            >
+              Review issue edit
+            </button>
+          ))}
+      </div>
+    </dialog>
+  );
+}
+
+export function GitLabEditIssue({
+  target,
+  issue,
+  finished,
+}: {
+  target: IssueTarget;
+  issue: Extract<ProviderIssueDetails, { provider: 'gitlab' }>;
+  finished: (changed: boolean) => void;
+}) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpened(true)}>
+        Edit issue
+      </button>
+      {opened && (
+        <GitLabEditIssueDialog
+          target={target}
+          issue={issue}
           close={(changed) => {
             setOpened(false);
             finished(changed);

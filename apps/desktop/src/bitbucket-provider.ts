@@ -443,6 +443,101 @@ export class BitbucketProvider {
       input,
     );
   }
+  async uploadSshKey(
+    origin: string,
+    token: string,
+    userId: string,
+    title: string,
+    publicKey: string,
+    signal?: AbortSignal,
+  ) {
+    if (providerOriginSchema.parse(origin) !== 'https://bitbucket.org')
+      throw new ProviderError('PROVIDER_ORIGIN', 'Bitbucket Cloud uses https://bitbucket.org.');
+    const selectedUser = providerBitbucketIdSchema.parse(userId);
+    this.policy.assertAllowed(origin, token);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const expectedParts = publicKey.trim().split(/\s+/).slice(0, 2).join(' ');
+    let dispatched = false;
+    try {
+      combined.throwIfAborted();
+      this.cache.clear();
+      const url = `https://api.bitbucket.org/2.0/users/${encodeURIComponent(selectedUser)}/ssh-keys`;
+      dispatched = true;
+      const response = await this.fetcher(url, {
+        method: 'POST',
+        headers: new Headers({
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'OpenKraken/0.1.0',
+        }),
+        body: JSON.stringify({ label: title, key: publicKey }),
+        signal: combined,
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      this.policy.observe(origin, token, url, response.status, response.headers);
+      if ([400, 401, 403, 404, 409, 422, 429].includes(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        throw new ProviderError(
+          'PROVIDER_SSH_KEY_REJECTED',
+          'Bitbucket rejected uploading this SSH key. Check that the key is not already added and that your API token has account write access.',
+        );
+      }
+      if (response.status !== 201 && response.status !== 200) {
+        await response.body?.cancel().catch(() => {});
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'Bitbucket may have uploaded this SSH key. Check your Bitbucket SSH key settings before retrying.',
+        );
+      }
+      const reader = response.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      try {
+        if (reader)
+          for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            length += chunk.value.length;
+            if (length > 65536) throw new Error('size');
+            chunks.push(chunk.value);
+          }
+      } finally {
+        await reader?.cancel().catch(() => {});
+      }
+      const parsed = z
+        .object({
+          uuid: z.string().min(1).max(256),
+          label: z.string().min(1).max(255),
+          key: z.string().min(1).max(16384),
+        })
+        .parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const returnedParts = parsed.key.trim().split(/\s+/).slice(0, 2).join(' ');
+      if (parsed.label !== title || returnedParts !== expectedParts)
+        throw new Error('Unexpected SSH key acknowledgment');
+      return { id: parsed.uuid, title: parsed.label };
+    } catch (error) {
+      if (dispatched) {
+        if (error instanceof ProviderError && error.code === 'PROVIDER_SSH_KEY_REJECTED')
+          throw error;
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'Bitbucket may have uploaded this SSH key. Check your Bitbucket SSH key settings before retrying.',
+        );
+      }
+      if (signal?.aborted) throw new ProviderError('CANCELLED', 'Bitbucket request cancelled.');
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(
+        'PROVIDER_REQUEST',
+        'The Bitbucket request failed. Check the connection and try again.',
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   private async write<T>(
     origin: string,
     token: string,

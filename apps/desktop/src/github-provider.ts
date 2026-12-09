@@ -15,6 +15,31 @@ import {
   providerWriteIssueSchema,
   type ProviderWriteIssue,
   type ProviderIssueWriteResult,
+  providerEditIssueCommentSchema,
+  providerDeleteIssueCommentSchema,
+  type ProviderEditIssueComment,
+  type ProviderDeleteIssueComment,
+  type ProviderIssueComment,
+  providerEditPullCommentSchema,
+  providerDeletePullCommentSchema,
+  type ProviderEditPullComment,
+  type ProviderDeletePullComment,
+  providerPullThreadsOptionsSchema,
+  providerResolvePullThreadSchema,
+  type ProviderPullThreadsOptions,
+  type ProviderPullThreadsPage,
+  type ProviderResolvePullThread,
+  type ProviderPullThread,
+  providerPullMergeQueueOptionsSchema,
+  providerEnqueuePullRequestSchema,
+  type ProviderPullMergeQueueOptions,
+  type ProviderPullMergeQueueState,
+  type ProviderEnqueuePullRequest,
+  type ProviderMergeQueueEntry,
+  providerNamespacePageSchema,
+  type ProviderNamespacePage,
+  providerForkRepositorySchema,
+  type ProviderForkRepository,
   providerIssueListOptionsSchema,
   type ProviderIssueListOptions,
   type ProviderIssuePage,
@@ -81,14 +106,90 @@ import {
   loadIssueComments,
   writeIssue,
   previewIssueAction,
+  editIssueComment,
+  deleteIssueComment,
 } from './github-issues.js';
 import { loadPullChecks } from './github-checks.js';
+import {
+  loadPullThreads,
+  inspectPullThread,
+  mutatePullThreadResolution,
+} from './github-threads.js';
+import { loadPullMergeQueue, mutateEnqueuePullRequest } from './github-merge-queue.js';
 import { ProviderError } from './provider-error.js';
 import { ProviderReadCache } from './provider-read-cache.js';
 import { ProviderPollingPolicy } from './provider-polling-policy.js';
 export { ProviderError } from './provider-error.js';
 import { loadPullTemplates, loadPullTemplate } from './github-templates.js';
 export interface ProviderDriver {
+  namespaces(
+    origin: string,
+    token: string,
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<ProviderNamespacePage>;
+  forkRepository(
+    origin: string,
+    token: string,
+    login: string,
+    options: ProviderForkRepository,
+    signal?: AbortSignal,
+  ): Promise<ProviderRepository>;
+  uploadSshKey(
+    origin: string,
+    token: string,
+    title: string,
+    publicKey: string,
+    signal?: AbortSignal,
+  ): Promise<{ id: string; title: string }>;
+  editIssueComment(
+    origin: string,
+    token: string,
+    options: ProviderEditIssueComment,
+    signal?: AbortSignal,
+  ): Promise<ProviderIssueComment>;
+  deleteIssueComment(
+    origin: string,
+    token: string,
+    options: ProviderDeleteIssueComment,
+    signal?: AbortSignal,
+  ): Promise<string>;
+  editPullComment(
+    origin: string,
+    token: string,
+    options: ProviderEditPullComment,
+    signal?: AbortSignal,
+  ): Promise<ProviderPullComment>;
+  deletePullComment(
+    origin: string,
+    token: string,
+    options: ProviderDeletePullComment,
+    signal?: AbortSignal,
+  ): Promise<number>;
+  pullThreads(
+    origin: string,
+    token: string,
+    options: ProviderPullThreadsOptions,
+    signal?: AbortSignal,
+  ): Promise<ProviderPullThreadsPage>;
+  resolvePullThread(
+    origin: string,
+    token: string,
+    options: ProviderResolvePullThread,
+    signal?: AbortSignal,
+  ): Promise<ProviderPullThread>;
+  pullMergeQueue(
+    origin: string,
+    token: string,
+    options: ProviderPullMergeQueueOptions,
+    signal?: AbortSignal,
+  ): Promise<ProviderPullMergeQueueState>;
+  enqueuePullRequest(
+    origin: string,
+    token: string,
+    options: ProviderEnqueuePullRequest,
+    signal?: AbortSignal,
+  ): Promise<ProviderMergeQueueEntry>;
   inspectRepository(
     origin: string,
     token: string,
@@ -308,6 +409,299 @@ export class GitHubProvider implements ProviderDriver {
       previewIssueAction(client, headers, host, options),
     );
   }
+  async editIssueComment(
+    origin: string,
+    token: string,
+    input: ProviderEditIssueComment,
+    signal?: AbortSignal,
+  ) {
+    const options = providerEditIssueCommentSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, (client, headers) =>
+      editIssueComment(client, headers, host, options, signal),
+    );
+  }
+  async deleteIssueComment(
+    origin: string,
+    token: string,
+    input: ProviderDeleteIssueComment,
+    signal?: AbortSignal,
+  ) {
+    const options = providerDeleteIssueCommentSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, (client, headers) =>
+      deleteIssueComment(client, headers, host, options, signal),
+    );
+  }
+  async pullThreads(
+    origin: string,
+    token: string,
+    input: ProviderPullThreadsOptions,
+    signal?: AbortSignal,
+  ) {
+    const options = providerPullThreadsOptionsSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    return this.request(
+      host,
+      token,
+      signal,
+      (client, headers) => loadPullThreads(client, headers, host, options),
+      { readOnlyGraphQL: true },
+    );
+  }
+  async resolvePullThread(
+    origin: string,
+    token: string,
+    input: ProviderResolvePullThread,
+    signal?: AbortSignal,
+  ) {
+    const options = providerResolvePullThreadSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    await this.request(
+      host,
+      token,
+      signal,
+      (client, headers) => inspectPullThread(client, headers, host, options),
+      { readOnlyGraphQL: true },
+    );
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, (client, headers) =>
+      mutatePullThreadResolution(client, headers, host, options),
+    );
+  }
+  async pullMergeQueue(
+    origin: string,
+    token: string,
+    input: ProviderPullMergeQueueOptions,
+    signal?: AbortSignal,
+  ) {
+    const options = providerPullMergeQueueOptionsSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    return this.request(
+      host,
+      token,
+      signal,
+      (client, headers) => loadPullMergeQueue(client, headers, host, options),
+      { readOnlyGraphQL: true },
+    );
+  }
+  async enqueuePullRequest(
+    origin: string,
+    token: string,
+    input: ProviderEnqueuePullRequest,
+    signal?: AbortSignal,
+  ) {
+    const options = providerEnqueuePullRequestSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    const current = await this.pullMergeQueue(
+      host,
+      token,
+      {
+        repository: options.repository,
+        number: options.number,
+        head: options.head,
+        baseRef: options.baseRef,
+      },
+      signal,
+    );
+    if (!current.queueAvailable)
+      throw new ProviderError(
+        'PROVIDER_MERGE_QUEUE_UNAVAILABLE',
+        'This target branch does not have a GitHub merge queue configured.',
+      );
+    if (current.state !== 'OPEN')
+      throw new ProviderError(
+        'PROVIDER_PULL_CLOSED',
+        'This pull request is closed. Refresh details before continuing.',
+      );
+    if (current.draft)
+      throw new ProviderError(
+        'PROVIDER_PULL_DRAFT',
+        'Draft pull requests cannot be added to a merge queue.',
+      );
+    if (current.entry !== null)
+      throw new ProviderError(
+        'PROVIDER_MERGE_QUEUE_ALREADY_ENQUEUED',
+        'This pull request is already in the merge queue.',
+      );
+    if (!current.eligible)
+      throw new ProviderError(
+        'PROVIDER_MERGE_NOT_READY',
+        'This pull request is not currently eligible for the merge queue. Resolve conflicts or refresh.',
+      );
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, (client, headers) =>
+      mutateEnqueuePullRequest(client, headers, host, current.pullRequestId, options),
+    );
+  }
+  async namespaces(origin: string, token: string, page: number, signal?: AbortSignal) {
+    providerRepositoryPageNumberSchema.parse(page);
+    const host = providerOriginSchema.parse(origin);
+    return this.request(host, token, signal, async (client, headers) => {
+      const { data } = await client.orgs.listForAuthenticatedUser({
+        headers,
+        page,
+        per_page: 100,
+      });
+      if (
+        !Array.isArray(data) ||
+        data.length > 100 ||
+        data.some(
+          (org) =>
+            !Number.isSafeInteger(org?.id) ||
+            org.id <= 0 ||
+            !providerRepositoryNameSchema.safeParse(org.login).success,
+        )
+      )
+        throw new ProviderError(
+          'PROVIDER_RESPONSE',
+          'GitHub returned an invalid organization page.',
+        );
+      const parsed = providerNamespacePageSchema.safeParse({
+        namespaces: data.map((org) => ({
+          id: String(org.id),
+          path: org.login,
+          name: org.login,
+          kind: 'organization' as const,
+        })),
+        nextPage: data.length === 100 && page < 100 ? page + 1 : null,
+        limited: data.length === 100 && page === 100,
+      });
+      if (!parsed.success)
+        throw new ProviderError(
+          'PROVIDER_RESPONSE',
+          'GitHub returned an invalid organization page.',
+        );
+      return parsed.data;
+    });
+  }
+  async forkRepository(
+    origin: string,
+    token: string,
+    login: string,
+    input: ProviderForkRepository,
+    signal?: AbortSignal,
+  ) {
+    const options = providerForkRepositorySchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    if (options.targetNamespaceId !== undefined)
+      throw new ProviderError(
+        'PROVIDER_UNSUPPORTED',
+        'GitHub forks use an organization login rather than a numeric namespace ID.',
+      );
+    if (
+      options.targetNamespace !== undefined &&
+      !providerRepositoryNameSchema.safeParse(options.targetNamespace).success
+    )
+      throw new ProviderError(
+        'PROVIDER_FORK_REJECTED',
+        'Choose a valid GitHub organization login for the fork target.',
+      );
+    await this.request(host, token, signal, async (client, headers) => {
+      const { data } = await client.repos.get({
+        headers,
+        owner: options.repository.owner,
+        repo: options.repository.name,
+      });
+      if (
+        !Number.isSafeInteger(data?.id) ||
+        data.owner?.login?.toLowerCase() !== options.repository.owner.toLowerCase() ||
+        data.name?.toLowerCase() !== options.repository.name.toLowerCase()
+      )
+        throw new ProviderError(
+          'PROVIDER_RESPONSE',
+          'GitHub returned an unexpected source repository.',
+        );
+    });
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, async (client, headers) => {
+      try {
+        const { data, status } = await client.repos.createFork({
+          headers,
+          owner: options.repository.owner,
+          repo: options.repository.name,
+          ...(options.targetNamespace ? { organization: options.targetNamespace } : {}),
+          ...(options.name ? { name: options.name } : {}),
+        });
+        const expectedOwner = options.targetNamespace ?? login;
+        if (
+          (status !== 202 && status !== 201) ||
+          !Number.isSafeInteger(data?.id) ||
+          data.owner?.login?.toLowerCase() !== expectedOwner.toLowerCase() ||
+          (options.name && data.name?.toLowerCase() !== options.name.toLowerCase())
+        )
+          throw new Error('Unexpected fork acknowledgment');
+        const parsed = providerRepositorySchema.safeParse({
+          id: String(data.id),
+          owner: data.owner.login,
+          name: data.name,
+          description: data.description ?? '',
+          private: data.private,
+          visibility: data.visibility,
+          archived: data.archived,
+          cloneUrl: `${host}/${data.owner.login}/${data.name}.git`,
+        });
+        if (!parsed.success) throw new Error('Invalid fork metadata');
+        return parsed.data;
+      } catch (error) {
+        const status =
+          error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
+        if ([400, 401, 403, 404, 409, 422, 429].includes(status))
+          throw new ProviderError(
+            'PROVIDER_FORK_REJECTED',
+            'GitHub rejected forking this repository. Check permissions and target organization settings.',
+          );
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'GitHub may have started creating the fork. Check your repositories before trying again.',
+        );
+      }
+    });
+  }
+  async uploadSshKey(
+    origin: string,
+    token: string,
+    title: string,
+    publicKey: string,
+    signal?: AbortSignal,
+  ) {
+    const host = providerOriginSchema.parse(origin);
+    const expectedParts = publicKey.trim().split(/\s+/).slice(0, 2).join(' ');
+    return this.request(host, token, signal, async (client, headers) => {
+      try {
+        const { data, status } = await client.users.createPublicSshKeyForAuthenticatedUser({
+          headers,
+          title,
+          key: publicKey,
+        });
+        const returnedParts =
+          typeof data?.key === 'string' ? data.key.trim().split(/\s+/).slice(0, 2).join(' ') : '';
+        if (
+          status !== 201 ||
+          !Number.isSafeInteger(data?.id) ||
+          data.id <= 0 ||
+          data.title !== title ||
+          returnedParts !== expectedParts
+        )
+          throw new Error('Unexpected SSH key acknowledgment');
+        return { id: String(data.id), title: data.title };
+      } catch (error) {
+        const status =
+          error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
+        if ([400, 401, 403, 404, 409, 422, 429].includes(status))
+          throw new ProviderError(
+            'PROVIDER_SSH_KEY_REJECTED',
+            'GitHub rejected uploading this SSH key. Check that the key is not already added and that your token has write:public_key access.',
+          );
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'GitHub may have uploaded this SSH key. Check your GitHub SSH key settings before retrying.',
+        );
+      }
+    });
+  }
   async identity(origin: string, token: string, signal?: AbortSignal) {
     return this.request(origin, token, signal, async (client, headers) => {
       const { data } = await client.users.getAuthenticated({ headers });
@@ -328,7 +722,7 @@ export class GitHubProvider implements ProviderDriver {
   ) {
     return this.request(origin, token, signal, async (client, headers) => {
       const { data } = await client.repos.get({ headers, owner: target.owner, repo: target.name });
-      return personalRepository(origin, userId, target, data);
+      return createdRepository(origin, userId, target, data);
     });
   }
   async createRepository(
@@ -340,14 +734,24 @@ export class GitHubProvider implements ProviderDriver {
   ) {
     return this.request(origin, token, signal, async (client, headers) => {
       try {
-        const { data, status } = await client.repos.createForAuthenticatedUser({
-          headers,
-          name: options.name,
-          description: options.description,
-          private: options.visibility === 'private',
-          auto_init: options.readme,
-        });
-        const repo = personalRepository(origin, userId, options, data);
+        const isOrg = options.namespaceKind === 'organization';
+        const { data, status } = isOrg
+          ? await client.repos.createInOrg({
+              headers,
+              org: options.owner,
+              name: options.name,
+              description: options.description,
+              private: options.visibility === 'private',
+              auto_init: options.readme,
+            })
+          : await client.repos.createForAuthenticatedUser({
+              headers,
+              name: options.name,
+              description: options.description,
+              private: options.visibility === 'private',
+              auto_init: options.readme,
+            });
+        const repo = createdRepository(origin, userId, options, data);
         if (
           status !== 201 ||
           repo.private !== (options.visibility === 'private') ||
@@ -859,22 +1263,40 @@ export class GitHubProvider implements ProviderDriver {
                 ...common,
                 comment_id: target.commentId,
               })
-            : await client.pulls.createReviewComment({
-                ...common,
-                commit_id: options.revision.head,
-                path: target.path,
-                line: target.line,
-                side: target.side,
-              });
+            : target.kind === 'file'
+              ? await client.pulls.createReviewComment({
+                  ...common,
+                  commit_id: options.revision.head,
+                  path: target.path,
+                  subject_type: 'file',
+                })
+              : await client.pulls.createReviewComment({
+                  ...common,
+                  commit_id: options.revision.head,
+                  path: target.path,
+                  line: target.line,
+                  side: target.side,
+                  ...(target.startLine !== undefined && target.startSide !== undefined
+                    ? { start_line: target.startLine, start_side: target.startSide }
+                    : {}),
+                });
         const comment = pullComment(data);
         const matches =
           target.kind === 'reply'
             ? comment.replyTo === target.commentId
-            : comment.replyTo === null &&
-              comment.commitId === options.revision.head &&
-              comment.path === target.path &&
-              comment.line === target.line &&
-              comment.side === target.side;
+            : target.kind === 'file'
+              ? comment.replyTo === null &&
+                comment.commitId === options.revision.head &&
+                comment.path === target.path &&
+                comment.line === null
+              : comment.replyTo === null &&
+                comment.commitId === options.revision.head &&
+                comment.path === target.path &&
+                comment.line === target.line &&
+                comment.side === target.side &&
+                (target.startLine === undefined ||
+                  (comment.startLine === target.startLine &&
+                    comment.startSide === target.startSide));
         if (!belongs(data.pull_request_url) || !matches)
           throw new Error('Unexpected comment acknowledgment');
         return comment;
@@ -891,6 +1313,132 @@ export class GitHubProvider implements ProviderDriver {
         throw new ProviderError(
           'PROVIDER_WRITE_UNCERTAIN',
           'The provider may have received this comment. Refresh comments and check before submitting again.',
+        );
+      }
+    });
+  }
+  async editPullComment(
+    origin: string,
+    token: string,
+    input: ProviderEditPullComment,
+    signal?: AbortSignal,
+  ) {
+    const options = providerEditPullCommentSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    const api = host === 'https://github.com' ? 'https://api.github.com' : `${host}/api/v3`;
+    const expectedUrl =
+      `${api}/repos/${options.repository.owner}/${options.repository.name}/pulls/${options.number}`.toLowerCase();
+    const belongs = (url: unknown) => typeof url === 'string' && url.toLowerCase() === expectedUrl;
+    await this.request(host, token, signal, async (client, headers) => {
+      const { data } = await client.pulls.getReviewComment({
+        headers,
+        owner: options.repository.owner,
+        repo: options.repository.name,
+        comment_id: options.commentId,
+      });
+      const existing = pullComment(data);
+      if (existing.id !== options.commentId || !belongs(data.pull_request_url))
+        throw new ProviderError(
+          'PROVIDER_COMMENT_TARGET',
+          'This review comment does not belong to the selected pull request. Refresh comments before retrying.',
+        );
+      if (existing.updatedAt !== options.expectedUpdatedAt)
+        throw new ProviderError(
+          'STALE_PROVIDER_COMMENT',
+          'This review comment was edited elsewhere. Refresh comments and review it again before saving.',
+        );
+    });
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, async (client, headers) => {
+      try {
+        const { data } = await client.pulls.updateReviewComment({
+          headers,
+          owner: options.repository.owner,
+          repo: options.repository.name,
+          comment_id: options.commentId,
+          body: options.body,
+        });
+        const updated = pullComment(data);
+        if (
+          updated.id !== options.commentId ||
+          updated.body !== options.body ||
+          !belongs(data.pull_request_url)
+        )
+          throw new Error('Unexpected comment edit acknowledgment');
+        return updated;
+      } catch (error) {
+        const status =
+          typeof error === 'object' && error !== null && 'status' in error
+            ? Number(error.status)
+            : 0;
+        if ([400, 401, 403, 404, 405, 409, 410, 422, 429].includes(status))
+          throw new ProviderError(
+            'PROVIDER_COMMENT_REJECTED',
+            'GitHub rejected editing this review comment. Check your permissions and refresh comments before retrying.',
+          );
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'GitHub may have saved this comment edit. Refresh comments before trying again.',
+        );
+      }
+    });
+  }
+  async deletePullComment(
+    origin: string,
+    token: string,
+    input: ProviderDeletePullComment,
+    signal?: AbortSignal,
+  ) {
+    const options = providerDeletePullCommentSchema.parse(input);
+    const host = providerOriginSchema.parse(origin);
+    const api = host === 'https://github.com' ? 'https://api.github.com' : `${host}/api/v3`;
+    const expectedUrl =
+      `${api}/repos/${options.repository.owner}/${options.repository.name}/pulls/${options.number}`.toLowerCase();
+    const belongs = (url: unknown) => typeof url === 'string' && url.toLowerCase() === expectedUrl;
+    await this.request(host, token, signal, async (client, headers) => {
+      const { data } = await client.pulls.getReviewComment({
+        headers,
+        owner: options.repository.owner,
+        repo: options.repository.name,
+        comment_id: options.commentId,
+      });
+      const existing = pullComment(data);
+      if (existing.id !== options.commentId || !belongs(data.pull_request_url))
+        throw new ProviderError(
+          'PROVIDER_COMMENT_TARGET',
+          'This review comment does not belong to the selected pull request. Refresh comments before retrying.',
+        );
+      if (existing.updatedAt !== options.expectedUpdatedAt)
+        throw new ProviderError(
+          'STALE_PROVIDER_COMMENT',
+          'This review comment changed since you last viewed it. Refresh comments before deleting.',
+        );
+    });
+    signal?.throwIfAborted();
+    return this.request(host, token, signal, async (client, headers) => {
+      try {
+        const { status } = await client.pulls.deleteReviewComment({
+          headers,
+          owner: options.repository.owner,
+          repo: options.repository.name,
+          comment_id: options.commentId,
+        });
+        if (status !== 204 && status !== 200)
+          throw new Error('Unexpected comment delete acknowledgment');
+        return options.commentId;
+      } catch (error) {
+        const status =
+          typeof error === 'object' && error !== null && 'status' in error
+            ? Number(error.status)
+            : 0;
+        if ([400, 401, 403, 404, 405, 409, 410, 422, 429].includes(status))
+          throw new ProviderError(
+            'PROVIDER_COMMENT_REJECTED',
+            'GitHub rejected deleting this review comment. Check your permissions and refresh comments before retrying.',
+          );
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'GitHub may have deleted this review comment. Refresh comments before trying again.',
         );
       }
     });
@@ -1166,7 +1714,7 @@ export class GitHubProvider implements ProviderDriver {
   }
 }
 
-function personalRepository(
+function createdRepository(
   origin: string,
   userId: string,
   target: PersonalRepositoryTarget,
@@ -1180,15 +1728,18 @@ function personalRepository(
     visibility?: string;
   },
 ) {
+  const isOrg = target.namespaceKind === 'organization';
   if (
     !Number.isSafeInteger(data?.id) ||
-    String(data.owner?.id) !== userId ||
+    (!isOrg && String(data.owner?.id) !== userId) ||
     data.owner.login?.toLowerCase() !== target.owner.toLowerCase() ||
     data.name?.toLowerCase() !== target.name.toLowerCase()
   )
     throw new ProviderError(
       'PROVIDER_RESPONSE',
-      'GitHub returned a different personal repository.',
+      isOrg
+        ? 'GitHub returned a different organization repository.'
+        : 'GitHub returned a different personal repository.',
     );
   const result = providerRepositorySchema.safeParse({
     id: String(data.id),
@@ -1269,7 +1820,8 @@ function pullComment(data: {
   user: { login?: string } | null;
   body: string;
   path: string;
-  diff_hunk: string;
+  diff_hunk?: string | null;
+  subject_type?: string;
   commit_id: string;
   original_commit_id: string;
   line?: number | null;
@@ -1281,7 +1833,14 @@ function pullComment(data: {
   created_at: string;
   updated_at: string;
 }) {
-  if (typeof data?.diff_hunk !== 'string')
+  const isFileComment = data?.subject_type === 'file';
+  const hunk =
+    typeof data?.diff_hunk === 'string'
+      ? data.diff_hunk
+      : isFileComment && (data.diff_hunk === undefined || data.diff_hunk === null)
+        ? ''
+        : undefined;
+  if (hunk === undefined)
     throw new ProviderError(
       'PROVIDER_RESPONSE',
       'The provider returned an invalid review comment.',
@@ -1292,8 +1851,8 @@ function pullComment(data: {
     author: data.user?.login ?? null,
     body: data.body,
     path: data.path,
-    hunk: data.diff_hunk.slice(0, 262144),
-    hunkTruncated: data.diff_hunk.length > 262144,
+    hunk: hunk.slice(0, 262144),
+    hunkTruncated: hunk.length > 262144,
     commitId: data.commit_id,
     originalCommitId: data.original_commit_id,
     line: data.line ?? null,

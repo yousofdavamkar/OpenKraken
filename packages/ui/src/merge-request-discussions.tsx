@@ -81,9 +81,13 @@ function DiffContext({
 export function DiscussionNotes({
   discussion,
   revision,
+  onEditNote,
+  onDeleteNote,
 }: {
   discussion: ProviderMergeRequestDiscussion;
   revision: Revision;
+  onEditNote?: (noteId: number, body: string) => void;
+  onDeleteNote?: (noteId: number, body: string) => void;
 }) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [active, setActive] = useState(0);
@@ -168,6 +172,20 @@ export function DiscussionNotes({
                   </p>
                 )}
                 <pre>{note.body}</pre>
+                {!note.system && (onEditNote || onDeleteNote) && (
+                  <div className="dialog-actions">
+                    {onEditNote && (
+                      <button type="button" onClick={() => onEditNote(note.id, note.body)}>
+                        Edit note #{note.id}
+                      </button>
+                    )}
+                    {onDeleteNote && (
+                      <button type="button" onClick={() => onDeleteNote(note.id, note.body)}>
+                        Delete note #{note.id}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {note.position ? (
                   <>
                     <button
@@ -455,7 +473,17 @@ export function MergeRequestDiscussions({
                 )}
             </div>
           )}
-          <DiscussionNotes key={discussion.id} discussion={discussion} revision={revision} />
+          <DiscussionNotes
+            key={discussion.id}
+            discussion={discussion}
+            revision={revision}
+            onEditNote={(noteId, initialBody) =>
+              setAction({ action: 'editNote', discussionId: discussion.id, noteId, initialBody })
+            }
+            onDeleteNote={(noteId, previewBody) =>
+              setAction({ action: 'deleteNote', discussionId: discussion.id, noteId, previewBody })
+            }
+          />
         </>
       )}
       {action && (

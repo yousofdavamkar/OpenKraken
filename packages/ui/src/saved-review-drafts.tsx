@@ -11,6 +11,9 @@ type Target = ProviderCommentTarget | null;
 function label(target: Target) {
   if (!target) return 'Pull-request review';
   if (target.kind === 'reply') return `Reply to thread #${target.commentId}`;
+  if (target.kind === 'file') return `${target.path} · File comment`;
+  if (target.startLine !== undefined && target.startSide !== undefined)
+    return `${target.path} · ${target.startSide} ${target.startLine}–${target.side} ${target.line}`;
   return `${target.path} · ${target.side} line ${target.line}`;
 }
 function DraftList({ scope, close }: { scope: Scope; close: () => void }) {

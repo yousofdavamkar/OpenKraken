@@ -8,7 +8,7 @@ import type {
   ProviderIssueSummary,
   ProviderIssueComment,
 } from '@openkraken/ipc-contract';
-import { IssueAction } from './issue-actions.js';
+import { GitLabEditIssue, IssueAction } from './issue-actions.js';
 import { ProviderRepositoryPicker } from './provider-repositories.js';
 import { ProviderPolling, pollNumberedPages, useProviderPoll } from './provider-polling.js';
 
@@ -23,10 +23,292 @@ function issueContext(issue: ProviderIssueDetails | undefined) {
   if (issue.provider === 'gitlab') return `${issue.id}/${issue.projectId}/${issue.confidential}`;
   return `bitbucket/${issue.repositoryId}/${issue.number}`;
 }
+function EditIssueCommentDialog({
+  target,
+  number,
+  comment,
+  initialDraft,
+  onSaveDraft,
+  onEdited,
+  close,
+}: {
+  target: RepositorySelection;
+  number: number;
+  comment: ProviderIssueComment;
+  initialDraft?: string;
+  onSaveDraft: (text: string | undefined) => void;
+  onEdited: (comment: ProviderIssueComment) => void;
+  close: () => void;
+}) {
+  const isGitLab = target.provider === 'gitlab';
+  const noun = isGitLab ? 'note' : 'comment';
+  const dialog = useRef<HTMLDialogElement>(null);
+  const bodyId = useId();
+  const request = useRef<string | undefined>(undefined);
+  const [body, setBody] = useState(initialDraft ?? comment.body);
+  const [confirmed, setConfirmed] = useState(false);
+  const [discard, setDiscard] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [uncertain, setUncertain] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    return () => {
+      if (request.current) void window.openkraken.cancel(request.current);
+    };
+  }, []);
+
+  const dirty = body !== comment.body;
+  const leave = () => {
+    if (busy) return;
+    if (dirty || uncertain) setDiscard(true);
+    else close();
+  };
+
+  const submit = async () => {
+    if (busy || request.current || !body.trim()) return;
+    const id = crypto.randomUUID();
+    request.current = id;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await window.openkraken.request({
+        id,
+        method: 'providerEditIssueComment',
+        accountId: target.accountId,
+        options: {
+          repository: target.repository,
+          number,
+          commentId: comment.id,
+          expectedUpdatedAt: comment.updatedAt,
+          body,
+        },
+      });
+      if (response.kind === 'providerIssueCommentEdited') {
+        onSaveDraft(undefined);
+        onEdited(response.comment);
+        close();
+      } else if (response.kind === 'error') {
+        onSaveDraft(body);
+        setError(response.message);
+        setConfirmed(false);
+        if (response.code === 'PROVIDER_WRITE_UNCERTAIN') setUncertain(true);
+      } else if (response.kind === 'cancelled') {
+        onSaveDraft(body);
+        setError(`Issue ${noun} edit cancelled.`);
+        setConfirmed(false);
+      }
+    } catch {
+      onSaveDraft(body);
+      setError(`The edit result is unknown. Refresh ${noun}s before trying again.`);
+      setUncertain(true);
+      setConfirmed(false);
+    } finally {
+      request.current = undefined;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className="reference-dialog"
+      aria-label={`Edit issue ${noun}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        leave();
+      }}
+    >
+      <h3>
+        Edit issue {noun} #{comment.id}
+      </h3>
+      <label htmlFor={bodyId}>{isGitLab ? 'Note text' : 'Comment text'}</label>
+      <textarea
+        id={bodyId}
+        rows={6}
+        maxLength={65536}
+        value={body}
+        disabled={busy || confirmed || uncertain}
+        onChange={(event) => {
+          setBody(event.target.value);
+          onSaveDraft(event.target.value);
+        }}
+      />
+      {confirmed && (
+        <section aria-label={`Confirm issue ${noun} edit`}>
+          <p>
+            Save changes to {noun} #{comment.id}?
+          </p>
+          <pre>{body}</pre>
+        </section>
+      )}
+      {uncertain && <p>Your draft text has been preserved. Refresh {noun}s before retrying.</p>}
+      {error && <p role="alert">{error}</p>}
+      {discard ? (
+        <section aria-label={`Keep or discard ${noun} draft`}>
+          <p>Keep your unsent edit draft before closing?</p>
+          <button
+            type="button"
+            onClick={() => {
+              onSaveDraft(body);
+              close();
+            }}
+          >
+            Keep draft and close
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSaveDraft(undefined);
+              close();
+            }}
+          >
+            Discard draft
+          </button>
+          <button type="button" onClick={() => setDiscard(false)}>
+            Continue editing
+          </button>
+        </section>
+      ) : (
+        <div className="dialog-actions">
+          <button type="button" disabled={busy} onClick={leave}>
+            Close edit
+          </button>
+          {!uncertain &&
+            (confirmed ? (
+              <>
+                <button type="button" disabled={busy} onClick={() => setConfirmed(false)}>
+                  Back to editor
+                </button>
+                <button type="button" disabled={busy} onClick={() => void submit()}>
+                  Confirm edit
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={busy || !body.trim()}
+                onClick={() => {
+                  setError('');
+                  setConfirmed(true);
+                }}
+              >
+                Review edit
+              </button>
+            ))}
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+function DeleteIssueCommentDialog({
+  target,
+  number,
+  comment,
+  onDeleted,
+  close,
+}: {
+  target: RepositorySelection;
+  number: number;
+  comment: ProviderIssueComment;
+  onDeleted: (commentId: string) => void;
+  close: () => void;
+}) {
+  const noun = target.provider === 'gitlab' ? 'note' : 'comment';
+  const dialog = useRef<HTMLDialogElement>(null);
+  const request = useRef<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    return () => {
+      if (request.current) void window.openkraken.cancel(request.current);
+    };
+  }, []);
+
+  const confirmDelete = async () => {
+    if (busy || request.current) return;
+    const id = crypto.randomUUID();
+    request.current = id;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await window.openkraken.request({
+        id,
+        method: 'providerDeleteIssueComment',
+        accountId: target.accountId,
+        options: {
+          repository: target.repository,
+          number,
+          commentId: comment.id,
+          expectedUpdatedAt: comment.updatedAt,
+        },
+      });
+      if (response.kind === 'providerIssueCommentDeleted') {
+        onDeleted(response.commentId);
+        close();
+      } else if (response.kind === 'error') {
+        setError(response.message);
+      } else if (response.kind === 'cancelled') {
+        setError(`Issue ${noun} deletion cancelled.`);
+      }
+    } catch {
+      setError(`The deletion result is unknown. Refresh ${noun}s before retrying.`);
+    } finally {
+      request.current = undefined;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className="reference-dialog"
+      aria-label={`Delete issue ${noun}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) close();
+      }}
+    >
+      <h3>
+        Delete issue {noun} #{comment.id}
+      </h3>
+      <p>
+        Delete this {noun} by <strong>{comment.author ?? 'Deleted account'}</strong>? This cannot be
+        undone here.
+      </p>
+      <pre>{comment.body || 'Empty comment'}</pre>
+      {error && <p role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" disabled={busy} onClick={close}>
+          Cancel delete
+        </button>
+        <button
+          type="button"
+          className="danger"
+          disabled={busy}
+          onClick={() => void confirmDelete()}
+        >
+          Confirm delete {noun}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 function IssueComments({ target, number }: { target: RepositorySelection; number: number }) {
   const noun = target.provider === 'gitlab' ? 'notes' : 'comments';
+  const singular = target.provider === 'gitlab' ? 'note' : 'comment';
   const title = target.provider === 'gitlab' ? 'Notes' : 'Comments';
   const [comments, setComments] = useState<ProviderIssueComment[]>([]);
+  const [editing, setEditing] = useState<ProviderIssueComment>();
+  const [editDrafts, setEditDrafts] = useState<Map<string, string>>(() => new Map());
+  const [deleting, setDeleting] = useState<ProviderIssueComment>();
   const [page, setPage] = useState(1),
     [next, setNext] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0),
@@ -86,34 +368,38 @@ function IssueComments({ target, number }: { target: RepositorySelection; number
       void window.openkraken.cancel(id);
     };
   }, [target, number, page, attempt]);
-  useProviderPoll(pending, `${number}/${page}/${attempt}`, async (read) => {
-    const result = await pollNumberedPages(
-      Math.min(10, page),
-      async (page) => {
-        const result = await read({
-          method: 'providerIssueComments',
-          accountId: target.accountId,
-          options: { repository: target.repository, number, page },
-        });
-        if (result.kind !== 'providerIssueComments')
-          throw new Error('Issue comments could not be refreshed.');
-        return {
-          ...result.page,
-          items: result.page.comments,
-          limited: result.page.limited || (page === 10 && result.page.nextPage !== null),
-        };
-      },
-      (comment) => comment.id,
-    );
-    return {
-      commit: () => {
-        setComments(result.items);
-        setNext(result.nextPage);
-        setLimited(result.limited);
-        setError('');
-      },
-    };
-  });
+  useProviderPoll(
+    pending || !!editing || !!deleting,
+    `${number}/${page}/${attempt}`,
+    async (read) => {
+      const result = await pollNumberedPages(
+        Math.min(10, page),
+        async (page) => {
+          const result = await read({
+            method: 'providerIssueComments',
+            accountId: target.accountId,
+            options: { repository: target.repository, number, page },
+          });
+          if (result.kind !== 'providerIssueComments')
+            throw new Error('Issue comments could not be refreshed.');
+          return {
+            ...result.page,
+            items: result.page.comments,
+            limited: result.page.limited || (page === 10 && result.page.nextPage !== null),
+          };
+        },
+        (comment) => comment.id,
+      );
+      return {
+        commit: () => {
+          setComments(result.items);
+          setNext(result.nextPage);
+          setLimited(result.limited);
+          setError('');
+        },
+      };
+    },
+  );
   const virtual = useVirtualizer({
     count: comments.length,
     getScrollElement: () => scroll.current,
@@ -188,6 +474,16 @@ function IssueComments({ target, number }: { target: RepositorySelection; number
                   </p>
                 )}
                 <pre>{comment.body || 'Empty comment'}</pre>
+                {!('provider' in comment && comment.system) && (
+                  <div className="dialog-actions">
+                    <button type="button" onClick={() => setEditing(comment)}>
+                      Edit {singular} #{comment.id}
+                    </button>
+                    <button type="button" onClick={() => setDeleting(comment)}>
+                      Delete {singular} #{comment.id}
+                    </button>
+                  </div>
+                )}
               </article>
             );
           })}
@@ -220,6 +516,39 @@ function IssueComments({ target, number }: { target: RepositorySelection; number
           Refresh {noun}
         </button>
       </div>
+      {editing && (
+        <EditIssueCommentDialog
+          target={target}
+          number={number}
+          comment={editing}
+          initialDraft={editDrafts.get(editing.id)}
+          onSaveDraft={(text) =>
+            setEditDrafts((current) => {
+              const nextMap = new Map(current);
+              if (text === undefined) nextMap.delete(editing.id);
+              else nextMap.set(editing.id, text);
+              return nextMap;
+            })
+          }
+          onEdited={(updated) =>
+            setComments((current) =>
+              current.map((entry) => (entry.id === updated.id ? updated : entry)),
+            )
+          }
+          close={() => setEditing(undefined)}
+        />
+      )}
+      {deleting && (
+        <DeleteIssueCommentDialog
+          target={target}
+          number={number}
+          comment={deleting}
+          onDeleted={(commentId) =>
+            setComments((current) => current.filter((entry) => entry.id !== commentId))
+          }
+          close={() => setDeleting(undefined)}
+        />
+      )}
     </section>
   );
 }
@@ -230,7 +559,7 @@ function IssueDetails({
 }: {
   target: RepositorySelection;
   number: number;
-  refreshList: () => void;
+  refreshList: (keepSelected?: boolean) => void;
 }) {
   const [detail, setDetail] = useState<ProviderIssueDetails>();
   const [tab, setTab] = useState<'details' | 'comments'>('details');
@@ -361,6 +690,18 @@ function IssueDetails({
                     else setAttempt((value) => value + 1);
                   }}
                 />
+                {'provider' in detail && detail.provider === 'gitlab' && (
+                  <GitLabEditIssue
+                    target={target}
+                    issue={detail}
+                    finished={(changed) => {
+                      if (changed) {
+                        setAttempt((value) => value + 1);
+                        refreshList(true);
+                      }
+                    }}
+                  />
+                )}
               </>
             }
             <button aria-pressed={tab === 'details'} onClick={() => setTab('details')}>
@@ -638,9 +979,9 @@ function IssuePages({
           key={selected}
           target={target}
           number={selected}
-          refreshList={() => {
+          refreshList={(keepSelected) => {
             setIssues([]);
-            setSelected(undefined);
+            if (!keepSelected) setSelected(undefined);
             setNext(null);
             setPage(1);
             setAttempt((value) => value + 1);

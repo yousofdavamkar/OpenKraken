@@ -36,6 +36,17 @@ function identity(scope: ReviewDraftScope, target: ProviderCommentTarget | null)
   const key = scopeKey(scope);
   if (target === null) return [key, 'review'];
   if (target.kind === 'reply') return [key, 'reply', String(target.commentId)];
+  if (target.kind === 'file') return [key, 'file', target.path];
+  if (target.startLine !== undefined && target.startSide !== undefined)
+    return [
+      key,
+      'range',
+      target.path,
+      target.startSide,
+      String(target.startLine),
+      target.side,
+      String(target.line),
+    ];
   return [key, 'line', target.path, target.side, String(target.line)];
 }
 

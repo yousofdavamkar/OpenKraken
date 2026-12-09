@@ -1,4 +1,5 @@
 import { CreateRemoteRepository } from './create-remote-repository.js';
+import { SshKeysButton } from './ssh-keys.js';
 import { SavedMergeDrafts } from './saved-merge-drafts.js';
 import { SavedPullDrafts } from './saved-pull-drafts.js';
 import { SavedIssueDrafts } from './saved-issue-drafts.js';
@@ -256,6 +257,7 @@ function AccountsDialog({ close }: { close: () => void }) {
         </p>
       )}
       <div className="dialog-actions">
+        <SshKeysButton disabled={pending || deviceBusy} />
         <button
           disabled={pending || deviceBusy}
           onClick={() => void perform({ id: crypto.randomUUID(), method: 'providerAccounts' })}

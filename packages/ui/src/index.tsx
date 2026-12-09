@@ -38,6 +38,7 @@ import { DiscoverDialog } from './discover.js';
 import { Issues } from './issues.js';
 import { PullRequests } from './pull-requests.js';
 import { ProviderAccountsControl } from './providers.js';
+import { SshKeysCommand } from './ssh-keys.js';
 import { Authentication } from './authentication.js';
 import { GitEditors } from './git-editor.js';
 import { Stashes } from './stashes.js';
@@ -309,6 +310,7 @@ function App() {
       <GitProgress />
       <Authentication />
       <GitEditors />
+      <SshKeysCommand />
       <ReferenceDropActions key={snapshot?.repository.id} />
       {init && (
         <form

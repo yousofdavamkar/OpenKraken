@@ -29,6 +29,7 @@ export const mergeDraftSchema = z.discriminatedUnion('provider', [
       mergeMessage: message,
       squashMessage: message,
       uncertain: z.boolean(),
+      strategy: z.enum(['direct', 'auto_merge', 'merge_train']).optional(),
     })
     .strict(),
   z

@@ -260,6 +260,11 @@ export const commandCatalog = {
     category: 'Integrations',
     keywords: 'issue tracker tickets',
   },
+  'providers.sshKeys': {
+    label: 'SSH keys',
+    category: 'Integrations',
+    keywords: 'ssh key ed25519 keygen public key upload github gitlab bitbucket',
+  },
 } as const;
 export type CommandId = keyof typeof commandCatalog;
 export const commandIds = Object.keys(commandCatalog) as CommandId[];

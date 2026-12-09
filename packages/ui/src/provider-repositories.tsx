@@ -1,4 +1,5 @@
 import { BitbucketWorkspaces } from './bitbucket-workspaces.js';
+import { ForkRepositoryDialog } from './fork-repository.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import type {
@@ -11,16 +12,21 @@ import type {
 
 function RepositoryPages({
   accountId,
+  provider,
+  origin,
   workspace,
   dcProjectKey,
   onSelect,
 }: {
   accountId: string;
+  provider?: ProviderAccount['provider'];
+  origin?: string;
   workspace?: ProviderBitbucketWorkspace;
   dcProjectKey?: string;
   onSelect: (repository: ProviderRepository) => void;
 }) {
   const [repositories, setRepositories] = useState<ProviderRepository[]>([]);
+  const [forking, setForking] = useState<ProviderRepository>();
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
   const [nextPage, setNextPage] = useState<number | null>(null);
@@ -200,7 +206,27 @@ function RepositoryPages({
       >
         Refresh repositories
       </button>
+      {provider && provider !== 'bitbucket' && origin && visible[active] && (
+        <button type="button" disabled={pending} onClick={() => setForking(visible[active])}>
+          {provider === 'gitlab' ? 'Fork selected project' : 'Fork selected repository'}
+        </button>
+      )}
       <p>Search covers loaded repositories. Use arrow keys in the list and Enter to choose.</p>
+      {forking && provider && provider !== 'bitbucket' && origin && (
+        <ForkRepositoryDialog
+          accountId={accountId}
+          provider={provider}
+          origin={origin}
+          repository={{ owner: forking.owner, name: forking.name }}
+          close={() => setForking(undefined)}
+          onForked={(fork) => {
+            setRepositories((current) => [
+              fork,
+              ...current.filter((entry) => entry.id !== fork.id),
+            ]);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -209,6 +235,8 @@ function BitbucketRepositories({
   onSelect,
 }: {
   accountId: string;
+  provider?: ProviderAccount['provider'];
+  origin?: string;
   onSelect: (repository: ProviderRepository) => void;
 }) {
   const [workspace, setWorkspace] = useState<ProviderBitbucketWorkspace>();
@@ -234,6 +262,8 @@ function BitbucketDcRepositories({
   onSelect,
 }: {
   accountId: string;
+  provider?: ProviderAccount['provider'];
+  origin?: string;
   onSelect: (repository: ProviderRepository) => void;
 }) {
   const [projects, setProjects] = useState<ProviderBitbucketDcProject[]>([]);
@@ -351,7 +381,8 @@ export function ProviderRepositoryPicker({
       void window.openkraken.cancel(id);
     };
   }, [attempt, collaboration]);
-  const selectedProvider = state?.accounts.find((account) => account.id === accountId)?.provider;
+  const selectedAccount = state?.accounts.find((account) => account.id === accountId);
+  const selectedProvider = selectedAccount?.provider;
   const Pages =
     selectedProvider === 'bitbucket'
       ? BitbucketRepositories
@@ -403,6 +434,8 @@ export function ProviderRepositoryPicker({
         <Pages
           key={accountId}
           accountId={accountId}
+          provider={selectedAccount?.provider}
+          origin={selectedAccount?.origin}
           onSelect={(repository) => {
             const account = state.accounts.find((account) => account.id === accountId);
             if (account)

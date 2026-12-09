@@ -164,20 +164,56 @@ export const providerNamespaceSchema = z
   .refine((value) =>
     value.split('/').every((part) => providerRepositoryPathComponentSchema.safeParse(part).success),
   );
-export const providerCreateRepositorySchema = z.strictObject({
-  owner: providerRepositoryPathComponentSchema,
-  name: providerRepositoryNameSchema,
-  description: z.string().max(350),
-  visibility: z.enum(['private', 'public']),
-  readme: z.boolean(),
-});
-export const personalRepositoryTargetSchema = providerCreateRepositorySchema.pick({
-  owner: true,
-  name: true,
-});
+export const providerCreateRepositorySchema = z
+  .strictObject({
+    owner: providerNamespaceSchema,
+    name: providerRepositoryNameSchema,
+    description: z.string().max(350),
+    visibility: z.enum(['private', 'public']),
+    readme: z.boolean(),
+    namespaceKind: z.enum(['personal', 'organization', 'group']).optional(),
+    namespaceId: providerNumericIdSchema.optional(),
+  })
+  .refine(
+    (value) =>
+      value.namespaceKind === 'group'
+        ? value.namespaceId !== undefined
+        : value.namespaceId === undefined &&
+          providerRepositoryPathComponentSchema.safeParse(value.owner).success,
+    'Choose a valid repository owner and namespace',
+  );
+export const personalRepositoryTargetSchema = z
+  .strictObject({
+    owner: providerNamespaceSchema,
+    name: providerRepositoryNameSchema,
+    namespaceKind: z.enum(['personal', 'organization', 'group']).optional(),
+  })
+  .refine(
+    (value) =>
+      value.namespaceKind === 'group' ||
+      providerRepositoryPathComponentSchema.safeParse(value.owner).success,
+    'Choose a valid repository owner',
+  );
 export type PersonalRepositoryTarget = z.infer<typeof personalRepositoryTargetSchema>;
 export type ProviderCreateRepository = z.infer<typeof providerCreateRepositorySchema>;
 export const providerRepositoryPageNumberSchema = z.number().int().min(1).max(100);
+export const providerNamespaceEntrySchema = z
+  .object({
+    id: providerNumericIdSchema,
+    path: providerNamespaceSchema,
+    name: z.string().min(1).max(255),
+    kind: z.enum(['organization', 'group']),
+  })
+  .strict();
+export const providerNamespacePageSchema = z
+  .object({
+    namespaces: z.array(providerNamespaceEntrySchema).max(100),
+    nextPage: providerRepositoryPageNumberSchema.nullable(),
+    limited: z.boolean(),
+  })
+  .strict();
+export type ProviderNamespaceEntry = z.infer<typeof providerNamespaceEntrySchema>;
+export type ProviderNamespacePage = z.infer<typeof providerNamespacePageSchema>;
 export const providerBitbucketWorkspaceSchema = z
   .object({
     id: providerBitbucketIdSchema,
@@ -279,6 +315,19 @@ export type ProviderRemoteAuthorization = ProviderRemoteTarget & { username: str
 export const providerRepositoryTargetSchema = z
   .object({ owner: providerNamespaceSchema, name: providerRepositoryPathComponentSchema })
   .strict();
+export const providerForkRepositorySchema = z
+  .object({
+    repository: providerRepositoryTargetSchema,
+    targetNamespace: providerNamespaceSchema.optional(),
+    targetNamespaceId: providerNumericIdSchema.optional(),
+    name: providerRepositoryNameSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.targetNamespaceId === undefined || value.targetNamespace !== undefined,
+    'Target namespace path is required when specifying a namespace ID',
+  );
+export type ProviderForkRepository = z.infer<typeof providerForkRepositorySchema>;
 export const providerPullNumberSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const providerPullListOptionsSchema = z
   .object({
@@ -743,10 +792,45 @@ export const providerMergeRequestFilesPageSchema = z
     limited: z.boolean(),
   })
   .strict();
+export const providerMergeRequestVersionSchema = z
+  .object({
+    id: providerPullNumberSchema,
+    head: providerCommitSchema,
+    base: providerCommitSchema,
+    start: providerCommitSchema,
+    createdAt: providerDateSchema,
+    state: z.string().min(1).max(64),
+    realSize: z.string().max(32).nullable(),
+  })
+  .strict();
+export const providerMergeRequestVersionsSchema = z
+  .object({
+    versions: z.array(providerMergeRequestVersionSchema).max(100),
+  })
+  .strict();
+export const providerMergeRequestVersionFilesOptionsSchema = providerPullOptionsSchema
+  .extend({
+    versionId: providerPullNumberSchema,
+  })
+  .strict();
+export const providerMergeRequestVersionFilesSchema = z
+  .object({
+    version: providerMergeRequestVersionSchema,
+    files: z.array(providerMergeRequestFileSchema).max(1000),
+  })
+  .strict();
 export type ProviderMergeRequestFilesOptions = z.infer<
   typeof providerMergeRequestFilesOptionsSchema
 >;
 export type ProviderMergeRequestFile = z.infer<typeof providerMergeRequestFileSchema>;
+export type ProviderMergeRequestVersion = z.infer<typeof providerMergeRequestVersionSchema>;
+export type ProviderMergeRequestVersions = z.infer<typeof providerMergeRequestVersionsSchema>;
+export type ProviderMergeRequestVersionFilesOptions = z.infer<
+  typeof providerMergeRequestVersionFilesOptionsSchema
+>;
+export type ProviderMergeRequestVersionFiles = z.infer<
+  typeof providerMergeRequestVersionFilesSchema
+>;
 export const providerMergeRequestDiscussionsOptionsSchema = providerPullOptionsSchema
   .extend({
     page: z.number().int().min(1).max(10),
@@ -906,13 +990,36 @@ const mergeDiscussionBodySchema = z
   .max(65536)
   .refine((body) => body.trim().length > 0);
 const mergeDiscussionIdSchema = z.string().regex(/^[0-9a-f]{40}$/);
-export const providerMergeInlinePositionSchema = discussionPositionBaseSchema
-  .extend({
+const mergeInlineRangeEndSchema = z
+  .object({
+    side: z.enum(['old', 'new']),
     oldLine: discussionLineSchema,
     newLine: discussionLineSchema,
   })
   .strict()
-  .refine((position) => position.oldLine !== null || position.newLine !== null);
+  .refine((end) => (end.side === 'old' ? end.oldLine !== null : end.newLine !== null));
+export const providerMergeInlinePositionSchema = discussionPositionBaseSchema
+  .extend({
+    kind: z.enum(['text', 'file']).optional(),
+    oldLine: discussionLineSchema,
+    newLine: discussionLineSchema,
+    range: z
+      .object({ start: mergeInlineRangeEndSchema, end: mergeInlineRangeEndSchema })
+      .strict()
+      .refine(
+        ({ start, end }) =>
+          start.side !== end.side ||
+          (start.side === 'old' ? end.oldLine! >= start.oldLine! : end.newLine! >= start.newLine!),
+      )
+      .nullable()
+      .optional(),
+  })
+  .strict()
+  .refine((position) =>
+    position.kind === 'file'
+      ? position.oldLine === null && position.newLine === null && !position.range
+      : position.oldLine !== null || position.newLine !== null,
+  );
 export type ProviderMergeInlinePosition = z.infer<typeof providerMergeInlinePositionSchema>;
 export const providerMergeDiscussionActionSchema = z.discriminatedUnion('action', [
   providerPullOptionsSchema
@@ -940,6 +1047,21 @@ export const providerMergeDiscussionActionSchema = z.discriminatedUnion('action'
       resolved: z.boolean(),
     })
     .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('editNote'),
+      discussionId: mergeDiscussionIdSchema,
+      noteId: providerPullNumberSchema,
+      body: mergeDiscussionBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('deleteNote'),
+      discussionId: mergeDiscussionIdSchema,
+      noteId: providerPullNumberSchema,
+    })
+    .strict(),
 ]);
 export const providerWriteMergeDiscussionSchema = z
   .object({
@@ -965,6 +1087,14 @@ export const providerMergeDiscussionWrittenSchema = z.discriminatedUnion('kind',
   z.object({ kind: z.literal('replied'), note: providerMergeRequestNoteSchema }).strict(),
   z
     .object({ kind: z.literal('resolved'), discussion: providerMergeRequestDiscussionSchema })
+    .strict(),
+  z.object({ kind: z.literal('edited'), note: providerMergeRequestNoteSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('deleted'),
+      discussionId: mergeDiscussionIdSchema,
+      noteId: providerPullNumberSchema,
+    })
     .strict(),
 ]);
 export type ProviderMergeDiscussionAction = z.infer<typeof providerMergeDiscussionActionSchema>;
@@ -1072,6 +1202,22 @@ export const providerCommentTargetSchema = z.discriminatedUnion('kind', [
       path: z.string().min(1).max(4096),
       line: providerPositiveIntegerSchema,
       side: providerCommentSideSchema,
+      startLine: providerPositiveIntegerSchema.optional(),
+      startSide: providerCommentSideSchema.optional(),
+    })
+    .strict()
+    .refine(
+      (target) =>
+        (target.startLine === undefined && target.startSide === undefined) ||
+        (target.startLine !== undefined &&
+          target.startSide !== undefined &&
+          (target.startSide !== target.side || target.startLine < target.line)),
+      'Multi-line comments require a valid start line and side',
+    ),
+  z
+    .object({
+      kind: z.literal('file'),
+      path: z.string().min(1).max(4096),
     })
     .strict(),
   z.object({ kind: z.literal('reply'), commentId: providerPositiveIntegerSchema }).strict(),
@@ -1088,6 +1234,71 @@ export const providerCreateCommentSchema = providerPullOptionsSchema
   .strict();
 export type ProviderCommentTarget = z.infer<typeof providerCommentTargetSchema>;
 export type ProviderCreateComment = z.infer<typeof providerCreateCommentSchema>;
+
+export const providerEditPullCommentSchema = providerPullOptionsSchema
+  .extend({
+    commentId: providerPositiveIntegerSchema,
+    expectedUpdatedAt: providerDateSchema,
+    body: z
+      .string()
+      .max(65536)
+      .refine((body) => !!body.trim(), 'Enter comment text'),
+  })
+  .strict();
+export const providerDeletePullCommentSchema = providerPullOptionsSchema
+  .extend({
+    commentId: providerPositiveIntegerSchema,
+    expectedUpdatedAt: providerDateSchema,
+  })
+  .strict();
+export type ProviderEditPullComment = z.infer<typeof providerEditPullCommentSchema>;
+export type ProviderDeletePullComment = z.infer<typeof providerDeletePullCommentSchema>;
+
+export const providerPullThreadIdSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[A-Za-z0-9_+/=-]+$/);
+export const providerPullThreadSchema = z
+  .object({
+    id: providerPullThreadIdSchema,
+    rootCommentId: providerPositiveIntegerSchema,
+    resolved: z.boolean(),
+    outdated: z.boolean(),
+    resolvedBy: z.string().min(1).max(255).nullable(),
+  })
+  .strict();
+export const providerPullThreadsPageSchema = z
+  .object({
+    threads: z.array(providerPullThreadSchema).max(100),
+    nextCursor: z
+      .string()
+      .min(1)
+      .max(2048)
+      .regex(/^[\x21-\x7e]+$/)
+      .nullable(),
+  })
+  .strict();
+export const providerPullThreadsOptionsSchema = providerPullOptionsSchema
+  .extend({
+    after: z
+      .string()
+      .min(1)
+      .max(2048)
+      .regex(/^[\x21-\x7e]+$/)
+      .nullable(),
+  })
+  .strict();
+export const providerResolvePullThreadSchema = providerPullOptionsSchema
+  .extend({
+    threadId: providerPullThreadIdSchema,
+    resolved: z.boolean(),
+  })
+  .strict();
+export type ProviderPullThread = z.infer<typeof providerPullThreadSchema>;
+export type ProviderPullThreadsPage = z.infer<typeof providerPullThreadsPageSchema>;
+export type ProviderPullThreadsOptions = z.infer<typeof providerPullThreadsOptionsSchema>;
+export type ProviderResolvePullThread = z.infer<typeof providerResolvePullThreadSchema>;
 
 export const providerBranchNameSchema = z
   .string()
@@ -1155,6 +1366,7 @@ export const providerMergeRequestMergeIntentSchema = providerPullOptionsSchema
     head: providerCommitSchema,
     squash: z.boolean(),
     removeSourceBranch: z.boolean(),
+    strategy: z.enum(['direct', 'auto_merge', 'merge_train']).optional(),
     mergeMessage: z
       .string()
       .min(1)
@@ -1202,6 +1414,7 @@ export const providerMergeRequestMergeStateSchema = z
         archived: z.boolean(),
         pipelineRequired: z.boolean().nullable(),
         discussionsRequired: z.boolean().nullable(),
+        mergeTrainsEnabled: z.boolean().nullable().optional(),
       })
       .strict(),
   })
@@ -1223,6 +1436,8 @@ export const providerMergeRequestMergedSchema = z
     mergeRequest: providerPullSummarySchema,
     mergeCommit: providerCommitSchema.nullable(),
     squashCommit: providerCommitSchema.nullable(),
+    autoMergeScheduled: z.boolean().optional(),
+    mergeTrainAdded: z.boolean().optional(),
   })
   .strict();
 export type ProviderMergeRequestMergeIntent = z.infer<typeof providerMergeRequestMergeIntentSchema>;
@@ -1339,6 +1554,52 @@ export type ProviderMergeMethod = z.infer<typeof providerMergeMethodSchema>;
 export type ProviderMergePreview = z.infer<typeof providerMergePreviewSchema>;
 export type ProviderMergePull = z.infer<typeof providerMergePullSchema>;
 export type ProviderMergeResult = z.infer<typeof providerMergeResultSchema>;
+
+export const providerPullMergeQueueOptionsSchema = providerPullOptionsSchema
+  .extend({
+    head: providerCommitSchema,
+    baseRef: providerBranchNameSchema,
+  })
+  .strict();
+export const providerMergeQueueEntrySchema = z
+  .object({
+    id: providerPullThreadIdSchema,
+    position: providerCountSchema.nullable(),
+    state: z.string().min(1).max(64),
+    estimatedTimeToMerge: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+    enqueuedAt: providerDateSchema.nullable(),
+  })
+  .strict();
+export const providerPullMergeQueueStateSchema = z
+  .object({
+    pullRequestId: providerPullThreadIdSchema,
+    head: providerCommitSchema,
+    baseRef: providerBranchNameSchema,
+    state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+    draft: z.boolean(),
+    mergeStateStatus: z.string().min(1).max(64),
+    queueAvailable: z.boolean(),
+    queueEntriesCount: providerCountSchema.nullable(),
+    autoMerge: z
+      .object({
+        enabledAt: providerDateSchema.nullable(),
+        mergeMethod: z.string().min(1).max(32).nullable(),
+      })
+      .strict()
+      .nullable(),
+    entry: providerMergeQueueEntrySchema.nullable(),
+    eligible: z.boolean(),
+  })
+  .strict();
+export const providerEnqueuePullRequestSchema = providerPullMergeQueueOptionsSchema
+  .extend({
+    jump: z.boolean().optional(),
+  })
+  .strict();
+export type ProviderPullMergeQueueOptions = z.infer<typeof providerPullMergeQueueOptionsSchema>;
+export type ProviderMergeQueueEntry = z.infer<typeof providerMergeQueueEntrySchema>;
+export type ProviderPullMergeQueueState = z.infer<typeof providerPullMergeQueueStateSchema>;
+export type ProviderEnqueuePullRequest = z.infer<typeof providerEnqueuePullRequestSchema>;
 
 const providerCheckCursorSchema = z
   .string()
@@ -1667,6 +1928,26 @@ export const providerIssueWriteResultSchema = z.discriminatedUnion('kind', [
 export type ProviderWriteIssue = z.infer<typeof providerWriteIssueSchema>;
 export type ProviderIssueWriteResult = z.infer<typeof providerIssueWriteResultSchema>;
 
+export const providerEditIssueCommentSchema = providerIssueOptionsSchema
+  .extend({
+    commentId: providerNumericIdSchema,
+    expectedUpdatedAt: providerDateSchema,
+    body: z
+      .string()
+      .min(1)
+      .max(65536)
+      .refine((value) => !!value.trim(), 'Enter a comment'),
+  })
+  .strict();
+export const providerDeleteIssueCommentSchema = providerIssueOptionsSchema
+  .extend({
+    commentId: providerNumericIdSchema,
+    expectedUpdatedAt: providerDateSchema,
+  })
+  .strict();
+export type ProviderEditIssueComment = z.infer<typeof providerEditIssueCommentSchema>;
+export type ProviderDeleteIssueComment = z.infer<typeof providerDeleteIssueCommentSchema>;
+
 export const providerGitLabIssueIntentSchema = z.discriminatedUnion('action', [
   providerCreateIssueSchema
     .extend({ title: providerCreateIssueSchema.shape.title.max(255), confidential: z.boolean() })
@@ -1684,6 +1965,25 @@ export const providerGitLabIssueIntentSchema = z.discriminatedUnion('action', [
     .strict(),
   providerIssueOptionsSchema
     .extend({ action: z.literal('state'), state: z.enum(['open', 'closed']) })
+    .strict(),
+  providerIssueOptionsSchema
+    .extend({
+      action: z.literal('edit'),
+      title: providerCreateIssueSchema.shape.title.max(255),
+      body: z.string().max(65536),
+      labels: z
+        .array(
+          z
+            .string()
+            .trim()
+            .min(1)
+            .max(255)
+            .refine((value) => !value.includes(','), 'Label names cannot include commas'),
+        )
+        .max(100),
+      assignees: z.array(z.string().trim().min(1).max(255)).max(100),
+      confidential: z.boolean(),
+    })
     .strict(),
 ]);
 export const providerGitLabIssueActionPreviewSchema = z
