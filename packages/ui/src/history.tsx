@@ -16,6 +16,7 @@ import { CommitBadges, CommitReferencesDialog } from './commit-references.js';
 import type { Ref } from '@openkraken/ipc-contract';
 import {
   clampColumn,
+  columnKeys,
   columnLabels,
   columnLimits,
   columnStep,
@@ -27,6 +28,7 @@ import {
   type ColumnKey,
   type ColumnWidths,
 } from './history-columns.js';
+import { saveRepoPreference, useUserPreferences } from './user-preferences.js';
 const noRefs: Ref[] = [];
 const storage = () => {
   try {
@@ -156,18 +158,59 @@ export function History() {
     else viewport.current?.focus({ preventScroll: true });
   };
   const repoId = snapshot?.repository.id;
+  const userPreferences = useUserPreferences();
+  const savedColumns = repoId ? userPreferences.repoPreferences[repoId]?.historyColumns : undefined;
   const [widths, setWidths] = useState<ColumnWidths>(defaultColumnWidths);
   const widthsRef = useRef(widths);
-  widthsRef.current = widths;
+  const editedRepoRef = useRef<string | undefined>(undefined);
+  const previousRepoRef = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
+    if (previousRepoRef.current !== repoId) {
+      previousRepoRef.current = repoId;
+      editedRepoRef.current = undefined;
+    }
+    if (!repoId) {
+      widthsRef.current = defaultColumnWidths;
+      setWidths(defaultColumnWidths);
+      return;
+    }
+    if (editedRepoRef.current === repoId) return;
+    if (savedColumns) {
+      const next = { ...defaultColumnWidths };
+      for (const key of columnKeys) {
+        const value = savedColumns[key];
+        if (typeof value === 'number' && Number.isFinite(value))
+          next[key] = clampColumn(key, value);
+      }
+      widthsRef.current = next;
+      setWidths(next);
+      return;
+    }
     const store = storage();
-    setWidths(repoId && store ? loadColumnWidths(repoId, store) : defaultColumnWidths);
-  }, [repoId]);
-  const resize = (column: ColumnKey, width: number) =>
-    setWidths((current) => ({ ...current, [column]: clampColumn(column, width) }));
+    const loaded = store ? loadColumnWidths(repoId, store) : defaultColumnWidths;
+    widthsRef.current = loaded;
+    setWidths(loaded);
+  }, [repoId, savedColumns]);
+  const resize = (column: ColumnKey, width: number) => {
+    editedRepoRef.current = repoId;
+    const next = { ...widthsRef.current, [column]: clampColumn(column, width) };
+    widthsRef.current = next;
+    setWidths(next);
+  };
   const commitWidths = () => {
+    if (!repoId) return;
+    editedRepoRef.current = repoId;
+    const current = widthsRef.current;
     const store = storage();
-    if (repoId && store) saveColumnWidths(repoId, widthsRef.current, store);
+    if (store) saveColumnWidths(repoId, current, store);
+    const patch = Object.fromEntries(
+      columnKeys
+        .filter((key) => current[key] !== defaultColumnWidths[key])
+        .map((key) => [key, clampColumn(key, current[key])]),
+    );
+    void saveRepoPreference(repoId, {
+      historyColumns: Object.keys(patch).length ? patch : null,
+    }).catch(() => {});
   };
   const REFS_WIDTH = widths.refs;
   const graphWidth = Math.max(80, maxColumns * LANE_WIDTH + GRAPH_PADDING * 2);

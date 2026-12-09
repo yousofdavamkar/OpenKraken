@@ -155,6 +155,35 @@ export function WorkingTreePanel() {
       setPreviewBusy(false);
     }
   };
+  const openExternalEditor = async (pathBytes: string) => {
+    setError(undefined);
+    try {
+      const result = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'openInExternalEditor',
+        repoId,
+        pathBytes,
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const openExternalDiff = async (pathBytes: string, side: 'worktree' | 'index') => {
+    setError(undefined);
+    try {
+      const result = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'openInExternalDiff',
+        repoId,
+        pathBytes,
+        side,
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const status = state?.status ?? snapshot.status;
   const staged = status.entries.filter((e) => e.kind !== 'untracked' && e.index !== '.');
   const unstaged = status.entries.filter((e) => e.kind === 'untracked' || e.worktree !== '.');
@@ -380,6 +409,25 @@ export function WorkingTreePanel() {
                     }}
                   >
                     Edit file
+                  </button>{' '}
+                  <button
+                    disabled={!!busy || entry.submodule.startsWith('S')}
+                    aria-label={`Open ${entry.path} in external editor`}
+                    onClick={() => void openExternalEditor(entry.pathBytes)}
+                  >
+                    External editor
+                  </button>{' '}
+                  <button
+                    disabled={!!busy || previewBusy || entry.submodule.startsWith('S')}
+                    aria-label={`Open ${action === 'stage' ? 'unstaged' : 'staged'} diff for ${entry.path} in external diff tool`}
+                    onClick={() =>
+                      void openExternalDiff(
+                        entry.pathBytes,
+                        action === 'stage' ? 'worktree' : 'index',
+                      )
+                    }
+                  >
+                    External diff
                   </button>
                   {action === 'stage' && (
                     <button

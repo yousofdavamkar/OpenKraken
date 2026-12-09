@@ -11,6 +11,9 @@ const TerminalPanel = lazy(() => import('./terminal.js'));
 import { createRoot } from 'react-dom/client';
 import { AvatarSettings } from './avatars.js';
 import { Appearance } from './appearance.js';
+import { ExternalToolsControl } from './external-tools.js';
+import { PreferencesControl } from './preferences-dialog.js';
+import { initializeUserPreferences } from './user-preferences.js';
 import { CrashReporting } from './crash-reporting.js';
 import { reportRendererFailure } from './report-failure.js';
 import { RepositorySync } from './repository-sync.js';
@@ -45,6 +48,7 @@ function App() {
     void window.openkraken
       .request({ id: crypto.randomUUID(), method: 'updatesStarted' })
       .catch(() => {});
+    void initializeUserPreferences();
   }, []);
   const {
     snapshot,
@@ -113,6 +117,8 @@ function App() {
           <RepositoryLinkControl />
           <CommandControls />
           <Appearance />
+          <ExternalToolsControl />
+          <PreferencesControl />
           <CrashReporting />
           <Activity />
           <DiagnosticsControl />
@@ -177,6 +183,30 @@ function App() {
           <WorktreesControl key={`worktrees:${snapshot?.repository.id}`} />
           <SubmodulesControl key={`submodules:${snapshot?.repository.id}`} />
           <LfsControl key={`lfs:${snapshot?.repository.id}`} />
+          <CommandButton
+            command="repository.openExternalEditor"
+            disabled={!snapshot || !!busy}
+            onClick={() => {
+              if (!snapshot) return;
+              useRepository.setState({ error: undefined });
+              void window.openkraken
+                .request({
+                  id: crypto.randomUUID(),
+                  method: 'openInExternalEditor',
+                  repoId: snapshot.repository.id,
+                })
+                .then((result) => {
+                  if (result.kind === 'error') useRepository.setState({ error: result.message });
+                })
+                .catch((reason: unknown) => {
+                  useRepository.setState({
+                    error: reason instanceof Error ? reason.message : String(reason),
+                  });
+                });
+            }}
+          >
+            Open in editor
+          </CommandButton>
           <CommandButton command="repository.clone" disabled={!!busy} onClick={openClone}>
             Clone
           </CommandButton>

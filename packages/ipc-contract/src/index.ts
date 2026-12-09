@@ -16,6 +16,10 @@ export * from './crash-reports.js';
 import { activityRequests, activityStateSchema, activityEventSchema } from './activity.js';
 import { repositoryTabRequests, repositoryTabsStateSchema } from './repository-tabs.js';
 export * from './repository-tabs.js';
+import { externalToolsRequests, externalToolsResults } from './external-tools.js';
+export * from './external-tools.js';
+import { userPreferencesRequests, userPreferencesResults } from './preferences.js';
+export * from './preferences.js';
 import { commitDraftRequests, commitDraftStateSchema } from './commit-drafts.js';
 export * from './commit-drafts.js';
 export * from './issue-drafts.js';
@@ -1448,6 +1452,8 @@ export const requestSchema = z.discriminatedUnion('method', [
     .strict(),
   ...activityRequests,
   ...repositoryTabRequests,
+  ...externalToolsRequests,
+  ...userPreferencesRequests,
   worktreeAddRequest,
   ...terminalRequests,
   z
@@ -2121,6 +2127,8 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('commitDraft'), state: commitDraftStateSchema }).strict(),
   z.object({ kind: z.literal('activity'), state: activityStateSchema }).strict(),
   z.object({ kind: z.literal('repositoryTabs'), state: repositoryTabsStateSchema }).strict(),
+  ...externalToolsResults,
+  ...userPreferencesResults,
   z
     .object({ kind: z.literal('worktreePrunePreview'), preview: worktreePrunePreviewSchema })
     .strict(),

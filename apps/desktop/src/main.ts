@@ -16,6 +16,9 @@ import {
 } from './update-restart.js';
 import { updatesStateSchema } from '@openkraken/ipc-contract';
 import { RepositoryLinks } from './repository-links.js';
+import { receiveCliLaunch } from './cli-launch.js';
+import { CrashRecovery } from './crash-recovery.js';
+import { ExternalToolsHost } from './external-tools.js';
 import { NativeEditorDrafts } from './native-editor-drafts.js';
 import { WorkingFileDrafts } from './working-file-drafts.js';
 import { CommitDrafts } from './commit-drafts.js';
@@ -102,6 +105,9 @@ let diagnostics: Diagnostics | undefined;
 const documentUrl = pathToFileURL(htmlPath).href;
 let window: BrowserWindow | undefined;
 let windowsReady = false;
+let quitState: 'running' | 'draining' | 'ready' = 'running';
+const crashRecovery = new CrashRecovery();
+const externalTools = new ExternalToolsHost();
 function focusForLink() {
   if (!window && windowsReady) createWindow();
   if (window?.isMinimized()) window.restore();
@@ -357,8 +363,11 @@ function createWindow(checkEntry = false) {
     webPreferences: { ...windowPreferences, preload: join(__dirname, 'preload.cjs') },
   });
   let closing = false;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   window.on('close', () => {
     closing = true;
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
   });
   commandMenu = new CommandMenu(window);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -403,6 +412,51 @@ function createWindow(checkEntry = false) {
     nativeDrafts?.detach(false);
     void workingFileDrafts?.close(undefined, false);
     rendererFailure(details.reason);
+    const action = crashRecovery.record(details.reason, closing || quitState !== 'running');
+    if (action === 'ignore') return;
+    const recover = () => {
+      if (closing || quitState !== 'running' || window !== opening || opening.isDestroyed()) return;
+      void opening.loadFile(htmlPath).catch((error: unknown) => {
+        if (
+          closing ||
+          quitState !== 'running' ||
+          opening.isDestroyed() ||
+          (error as NodeJS.ErrnoException)?.code === 'ERR_ABORTED'
+        )
+          return;
+        opening.destroy();
+        if (windowsReady && !window) void createWindow(false);
+      });
+    };
+    if (action === 'reload') {
+      clearTimeout(recoveryTimer);
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = undefined;
+        recover();
+      }, 20);
+      return;
+    }
+    void (async () => {
+      try {
+        if (closing || quitState !== 'running' || opening.isDestroyed()) return;
+        const { response } = await dialog.showMessageBox(opening, {
+          type: 'error',
+          title: 'OpenKraken stopped unexpectedly',
+          message: 'The OpenKraken window crashed repeatedly.',
+          detail:
+            'Your profile, drafts, and repository tabs are preserved. You can reload OpenKraken or close the window.',
+          buttons: ['Reload OpenKraken', 'Close'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        });
+        if (closing || quitState !== 'running' || opening.isDestroyed()) return;
+        if (response === 0) recover();
+        else opening.close();
+      } finally {
+        crashRecovery.promptFinished();
+      }
+    })();
   });
   window.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame) cancelProviderSignIn();
@@ -410,6 +464,8 @@ function createWindow(checkEntry = false) {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
   window.on('closed', () => {
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
     nativeDrafts?.detach(false);
     terminalRepository = undefined;
     void terminals.close();
@@ -447,15 +503,27 @@ export function startDesktop(
 ) {
   crashReports = reports;
   diagnostics = log;
+  crashRecovery.reset();
+  quitState = 'running';
   // macOS may deliver a URL before ready. No path is opened until renderer consent.
   app.on('open-url', (event, url) => {
     event.preventDefault();
     repositoryLinks.receive(url);
     focusForLink();
   });
-  for (const argument of process.argv) repositoryLinks.receive(argument);
-  app.on('second-instance', (_event, commandLine) => {
-    for (const argument of commandLine) repositoryLinks.receive(argument);
+  receiveCliLaunch(repositoryLinks, {
+    argv: process.argv,
+    workingDirectory: process.cwd(),
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+  });
+  app.on('second-instance', (_event, commandLine, workingDirectory) => {
+    receiveCliLaunch(repositoryLinks, {
+      argv: commandLine,
+      workingDirectory: workingDirectory || process.cwd(),
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+    });
     focusForLink();
   });
   let finishStartupWatch: (() => void) | undefined;
@@ -814,6 +882,124 @@ export function startDesktop(
           if (saved && !openedRepositories.has(request.repoId))
             openedRepositories.set(request.repoId, saved);
           return { kind: 'repositoryTabs', state: await tabStore().close(request.repoId) };
+        }
+        if (request.method === 'repositoryTabReorder')
+          return { kind: 'repositoryTabs', state: await tabStore().reorder(request.order) };
+        if (request.method === 'externalToolsRead' || request.method === 'externalToolsSave') {
+          const settings = (appSettings ??= new AppSettings(app.getPath('userData')));
+          try {
+            if (request.method === 'externalToolsSave') {
+              const current = await settings.readExternalTools();
+              await externalTools.verifySelections(request.editor, request.diff, current);
+            }
+            const saved =
+              request.method === 'externalToolsSave'
+                ? await settings.saveExternalTools(request.editor, request.diff, request.revision)
+                : await settings.readExternalTools();
+            const detected = await externalTools.detect();
+            return resultSchema.parse({
+              kind: 'externalTools',
+              state: {
+                ...saved,
+                detectedEditors: detected.editors,
+                detectedDiffTools: detected.diffTools,
+              },
+            });
+          } catch (error) {
+            return {
+              kind: 'error',
+              code: 'EXTERNAL_TOOLS_SETTINGS',
+              message:
+                error instanceof Error
+                  ? error.message
+                  : 'External tools settings could not be saved.',
+            };
+          }
+        }
+        if (request.method === 'externalToolsPickExecutable') {
+          if (!window || window.isDestroyed()) return { kind: 'cancelled' };
+          const selected = await dialog.showOpenDialog(window, {
+            title:
+              request.tool === 'editor'
+                ? 'Select external editor executable'
+                : 'Select external diff tool executable',
+            properties: ['openFile'],
+          });
+          if (selected.canceled || !selected.filePaths[0] || cancelled.has(request.id))
+            return { kind: 'externalToolPicked', path: null };
+          try {
+            const accepted = await externalTools.acceptPickedExecutable(selected.filePaths[0]);
+            return resultSchema.parse({ kind: 'externalToolPicked', path: accepted });
+          } catch (error) {
+            return {
+              kind: 'error',
+              code: 'EXTERNAL_TOOL_INVALID',
+              message:
+                error instanceof Error ? error.message : 'Selected file is not a valid executable.',
+            };
+          }
+        }
+        if (request.method === 'openInExternalEditor' || request.method === 'openInExternalDiff') {
+          const repoPath =
+            openedRepositories.get(request.repoId) ?? draftRepositories.get(request.repoId)?.path;
+          if (!repoPath)
+            return {
+              kind: 'error',
+              code: 'UNKNOWN_REPOSITORY',
+              message: 'Open the repository before launching an external tool.',
+            };
+          const settings = (appSettings ??= new AppSettings(app.getPath('userData')));
+          try {
+            const saved = await settings.readExternalTools();
+            const tool =
+              request.method === 'openInExternalEditor'
+                ? await externalTools.openInEditor(saved, repoPath, request.pathBytes)
+                : await externalTools.openInDiff(saved, repoPath, request.pathBytes, request.side);
+            return resultSchema.parse({ kind: 'externalToolLaunched', tool });
+          } catch (error) {
+            return {
+              kind: 'error',
+              code: 'EXTERNAL_TOOL_LAUNCH',
+              message:
+                error instanceof Error ? error.message : 'The external tool could not be launched.',
+            };
+          }
+        }
+        if (
+          request.method === 'userPreferencesRead' ||
+          request.method === 'userPreferencesMigrate' ||
+          request.method === 'userPreferencesSave' ||
+          request.method === 'repoPreferencesSave'
+        ) {
+          const settings = (appSettings ??= new AppSettings(app.getPath('userData')));
+          try {
+            const state =
+              request.method === 'userPreferencesSave'
+                ? await settings.savePreferences(
+                    request.reopenLastTabOnLaunch,
+                    request.autoFetchInterval,
+                    request.revision,
+                  )
+                : request.method === 'userPreferencesMigrate'
+                  ? await settings.migratePreferences({
+                      reopenLastTabOnLaunch: request.reopenLastTabOnLaunch,
+                      autoFetchInterval: request.autoFetchInterval,
+                      repoPreferences: request.repoPreferences,
+                    })
+                  : request.method === 'repoPreferencesSave'
+                    ? await settings.saveRepoPreferences(request.repoId, request.patch)
+                    : await settings.readPreferences();
+            return resultSchema.parse({ kind: 'userPreferences', state });
+          } catch (error) {
+            return {
+              kind: 'error',
+              code: 'PREFERENCES_SETTINGS',
+              message:
+                error instanceof Error
+                  ? error.message
+                  : 'Preferences could not be saved. Reopen Preferences or check the settings file before retrying.',
+            };
+          }
         }
         if (request.method === 'activityRead' || request.method === 'activityClear')
           return {
@@ -1842,7 +2028,6 @@ export function startDesktop(
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
-  let quitState: 'running' | 'draining' | 'ready' = 'running';
   // Keep the service and caches alive if a renderer cancels the window close.
   app.on('will-quit', (event) => {
     finishStartupWatch?.();
@@ -1910,6 +2095,7 @@ export function startDesktop(
       nativeDrafts?.idle(),
       workingFileDrafts?.idle(),
       terminals.close(),
+      externalTools.close(),
     ]).then(() => activity?.idle());
     let serviceTimer: ReturnType<typeof setTimeout>;
     const serviceDeadline = new Promise<void>((resolve) => {

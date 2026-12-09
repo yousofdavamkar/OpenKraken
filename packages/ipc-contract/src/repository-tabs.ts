@@ -19,4 +19,9 @@ export type RepositoryTabsState = z.infer<typeof repositoryTabsStateSchema>;
 export const repositoryTabRequests = [
   z.strictObject({ id: z.string().uuid(), method: z.literal('repositoryTabsRead') }),
   z.strictObject({ id: z.string().uuid(), method: z.literal('repositoryTabClose'), repoId }),
+  z.strictObject({
+    id: z.string().uuid(),
+    method: z.literal('repositoryTabReorder'),
+    order: z.array(repoId).min(1).max(maxRepositoryTabs),
+  }),
 ] as const;

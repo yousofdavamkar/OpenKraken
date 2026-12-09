@@ -17,6 +17,7 @@ import {
 import { passageBuckets, refreshPassageBuckets } from '@openkraken/graph';
 import type { GraphRow, GraphPassage } from '@openkraken/graph';
 import { GraphClient } from './graph-client.js';
+import { MAX_CACHED_TABS, TabSnapshotCache, type CachedTabSnapshot } from './tab-cache.js';
 import {
   projectCommits,
   sameWorkingPaths,
@@ -39,6 +40,43 @@ function rowPositions(rows: DisplayCommit[]) {
 
 let client: GraphClient | undefined;
 const graph = () => (client ??= new GraphClient());
+const tabCache = new TabSnapshotCache<CachedTabSnapshot>(MAX_CACHED_TABS);
+export function clearTabCache() {
+  tabCache.clear();
+}
+export function hasCachedTab(repoId: string) {
+  return tabCache.has(repoId);
+}
+function captureTabSnapshot(
+  state: Pick<
+    State,
+    | 'snapshot'
+    | 'workingState'
+    | 'rows'
+    | 'layout'
+    | 'passages'
+    | 'maxColumns'
+    | 'selection'
+    | 'query'
+    | 'matches'
+    | 'detail'
+  >,
+): CachedTabSnapshot | undefined {
+  if (!state.snapshot) return undefined;
+  return {
+    snapshot: state.snapshot,
+    workingState: state.workingState,
+    rows: state.rows,
+    layout: state.layout,
+    passages: state.passages,
+    maxColumns: state.maxColumns,
+    selection: state.selection,
+    query: state.query,
+    matches: state.matches,
+    detail: state.detail,
+    cachedAt: Date.now(),
+  };
+}
 let querySequence = 0;
 let cancellingSearch: string | undefined;
 let queuedSearch: string | undefined;
@@ -75,6 +113,8 @@ interface State {
   selection: Selection;
   detail?: Commit | DisplayCommit;
   run: (request: SnapshotRequest, background?: boolean) => Promise<void>;
+  switchTab: (repoId: string) => Promise<void>;
+  evictTab: (repoId: string) => void;
   cancel: () => Promise<void>;
   setView: (view: GraphView) => Promise<void>;
   loadMore: (count?: number) => Promise<void>;
@@ -322,6 +362,14 @@ export const useRepository = create<State>()(
             client = target;
             candidate = undefined;
           }
+          if (
+            previous.snapshot &&
+            previous.snapshot.repository.id !== result.snapshot.repository.id
+          ) {
+            const outgoing = captureTabSnapshot(previous);
+            if (outgoing) tabCache.set(outgoing.snapshot.repository.id, outgoing);
+          }
+          tabCache.delete(result.snapshot.repository.id);
           set((s) => {
             s.snapshot = result.snapshot;
             // Invalidate an outdated review, but keep matching state usable while
@@ -590,6 +638,157 @@ export const useRepository = create<State>()(
       set((s) => {
         s.detail = detail;
       }),
+    evictTab: (repoId) => {
+      tabCache.delete(repoId);
+    },
+    switchTab: async (repoId) => {
+      if (get().syncing) await waitForBackground();
+      const before = get();
+      if (before.snapshot?.repository.id === repoId || before.busy) return;
+      const cached = tabCache.get(repoId);
+      if (!cached) {
+        await get().run({ id: crypto.randomUUID(), method: 'reopenRepository', repoId });
+        return;
+      }
+      const outgoing = captureTabSnapshot(before);
+      if (outgoing) tabCache.set(outgoing.snapshot.repository.id, outgoing);
+      tabCache.delete(repoId);
+      const id = crypto.randomUUID();
+      const previousSearch = before.searching;
+      if (previousSearch) retireHistorySearch(previousSearch);
+      querySequence++;
+      set((s) => {
+        s.snapshot = cached.snapshot;
+        s.workingState = cached.workingState;
+        s.rows = cached.rows;
+        s.layout = cached.layout;
+        s.passages = cached.passages;
+        s.maxColumns = cached.maxColumns;
+        s.selection = cached.selection;
+        s.query = cached.query;
+        s.matches = cached.matches;
+        s.searchResults = undefined;
+        s.searching = undefined;
+        s.paging = undefined;
+        s.detail = cached.detail;
+        s.watcherMode = undefined;
+        s.error = undefined;
+        s.busy = id;
+        s.syncing = id;
+      });
+      let candidate: GraphClient | undefined;
+      try {
+        candidate = new GraphClient();
+        const serialized = await window.openkraken.request(
+          { id, method: 'reopenRepository', repoId },
+          'snapshot-bodies',
+        );
+        const decoded = decodeSnapshotBodies(serialized);
+        const result = expandGitServiceResult(decoded, { freezeCompactRefs: true });
+        if (get().busy !== id) return;
+        if (result.kind === 'error') throw new Error(result.message);
+        if (result.kind !== 'snapshot') throw new Error('Repository could not be reopened.');
+        const rows = projectCommits(result.snapshot.commits, result.snapshot, true);
+        const pendingLayout = candidate.request({
+          method: 'reset',
+          generation: result.snapshot.cursor,
+          offset: 0,
+          commits: rows,
+          pinnedOid: result.snapshot.pinnedOid,
+        });
+        freeze(result.snapshot, true);
+        freeze(rows, true);
+        const available = rowPositions(rows);
+        const layout = await pendingLayout;
+        if (layout.kind !== 'layout') throw new Error('Invalid graph response');
+        if (get().busy !== id) return;
+        const nextLayout = layout.rows;
+        freeze(nextLayout, true);
+        const nextPassages = refreshPassageBuckets(
+          [],
+          0,
+          layout.rows.length,
+          rows.length,
+          layout.passages,
+        );
+        freeze(nextPassages, true);
+        querySequence++;
+        client?.close();
+        client = candidate;
+        candidate = undefined;
+        const retainedQuery = get().query;
+        set((s) => {
+          s.snapshot = result.snapshot;
+          if (
+            JSON.stringify(s.workingState?.head) !==
+              JSON.stringify(result.snapshot.repository.head) ||
+            JSON.stringify(s.workingState?.status) !== JSON.stringify(result.snapshot.status)
+          )
+            s.workingState = undefined;
+          s.rows = rows;
+          s.layout = nextLayout;
+          s.passages = nextPassages;
+          s.maxColumns = layout.maxColumns;
+          s.matches = undefined;
+          s.searchResults = undefined;
+          s.paging = undefined;
+          const focus =
+            s.selection.focus && available.has(s.selection.focus)
+              ? s.selection.focus
+              : rows[0]?.oid;
+          const selected = s.selection.selected.filter((oid) => available.has(oid));
+          const anchor =
+            s.selection.anchor && available.has(s.selection.anchor) ? s.selection.anchor : focus;
+          s.selection = {
+            focus,
+            focusIndex: focus ? available.get(focus) : undefined,
+            anchor,
+            anchorIndex: anchor ? available.get(anchor) : undefined,
+            selected: selected.length ? selected : focus ? [focus] : [],
+          };
+          if (s.detail && !available.has(s.detail.oid)) s.detail = undefined;
+        });
+        if (retainedQuery) await updateLoadedMatches();
+      } catch (error) {
+        tabCache.invalidate(repoId);
+        const message = error instanceof Error ? error.message : String(error);
+        if (get().busy === id) {
+          set((s) => {
+            if (outgoing) {
+              tabCache.delete(outgoing.snapshot.repository.id);
+              s.snapshot = outgoing.snapshot;
+              s.workingState = outgoing.workingState;
+              s.rows = outgoing.rows;
+              s.layout = outgoing.layout;
+              s.passages = outgoing.passages;
+              s.maxColumns = outgoing.maxColumns;
+              s.selection = outgoing.selection;
+              s.query = outgoing.query;
+              s.matches = outgoing.matches;
+              s.detail = outgoing.detail;
+            } else {
+              s.snapshot = undefined;
+              s.workingState = undefined;
+              s.rows = [];
+              s.layout = [];
+              s.passages = [];
+              s.maxColumns = 1;
+              s.selection = { selected: [] };
+              s.query = '';
+              s.matches = undefined;
+              s.detail = undefined;
+            }
+            s.error = message;
+          });
+        }
+      } finally {
+        candidate?.close();
+        set((s) => {
+          if (s.busy === id) s.busy = undefined;
+          if (s.syncing === id) s.syncing = undefined;
+        });
+      }
+    },
     cancel: async () => {
       for (const id of [get().busy, get().paging]) if (id) await window.openkraken.cancel(id);
     },
