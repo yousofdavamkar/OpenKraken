@@ -22,7 +22,7 @@ import { OperationPanel } from './operation.js';
 import { DiscardDialog } from './discard-dialog.js';
 import { WorkingDiffDialog } from './working-diff.js';
 import { useRepository, waitForBackground } from './store.js';
-import { useCommitDraft } from './commit-draft.js';
+import { registerCommitMessageInserter, useCommitDraft } from './commit-draft.js';
 import { AiActionDialog, isAiReady, useAiAssistant } from './ai-assistant.js';
 const WorkingFileDraftList = lazy(() =>
   import('./working-file-draft-list.js').then((module) => ({
@@ -63,7 +63,17 @@ export function WorkingTreePanel() {
   }, [state, commitDraft, message]);
   const [error, setError] = useState<string>();
   const repoId = snapshot?.repository.id,
-    cursor = snapshot?.cursor;
+    cursor = snapshot?.cursor,
+    isBare = snapshot?.repository.isBare ?? false;
+  const insertPrefixRef = useRef(commitDraft.insertPrefix);
+  insertPrefixRef.current = commitDraft.insertPrefix;
+  useEffect(() => {
+    if (!repoId || isBare) return;
+    return registerCommitMessageInserter((prefix) => {
+      draftVersion.current++;
+      return insertPrefixRef.current(prefix);
+    });
+  }, [repoId, isBare]);
   useEffect(() => {
     let live = true;
     if (repoId)

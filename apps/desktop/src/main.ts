@@ -33,6 +33,7 @@ import { BitbucketProvider } from './bitbucket-provider.js';
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   utilityProcess,
@@ -91,6 +92,8 @@ import {
 } from './provider-vault.js';
 import { AiVault, AiCredentialError } from './ai-vault.js';
 import { AiService, AiServiceError } from './ai-service.js';
+import { JiraVault, JiraCredentialError } from './jira-vault.js';
+import { JiraService, JiraError } from './jira-provider.js';
 import { AgentStatusService } from './agent-status.js';
 const htmlPath = join(__dirname, 'renderer', 'index.html');
 declare const __OPENKRAKEN_UPDATE_CONFIG__: UpdateConfiguration | null;
@@ -184,6 +187,8 @@ let providers: ProviderService | undefined;
 const providerRequests = new Map<string, AbortController>();
 let aiService: AiService | undefined;
 const aiRequests = new Map<string, AbortController>();
+let jiraService: JiraService | undefined;
+const jiraRequests = new Map<string, AbortController>();
 let agentStatus: AgentStatusService | undefined;
 const pending = new Map<
   string,
@@ -230,6 +235,17 @@ function getAiService() {
     settings,
     new AiVault(app.getPath('userData'), electronSecretProtection(safeStorage)),
     { fetchFn: fetchAi },
+  ));
+}
+function getJiraService() {
+  const fetchJira: typeof fetch = (input, init) =>
+    session
+      .fromPartition('openkraken-jira')
+      .fetch(input instanceof Request ? input.url : String(input), init);
+  return (jiraService ??= new JiraService(
+    app.getPath('userData'),
+    new JiraVault(app.getPath('userData'), electronSecretProtection(safeStorage)),
+    { fetchFn: fetchJira },
   ));
 }
 function getAgentStatus() {
@@ -450,6 +466,7 @@ function createWindow(checkEntry = false) {
     discoveredRepositories.clear();
     void terminals.close();
     for (const controller of providerRequests.values()) controller.abort();
+    for (const controller of jiraRequests.values()) controller.abort();
     providers?.deviceCancel();
     providers?.gitlabCancel();
   };
@@ -522,6 +539,7 @@ function createWindow(checkEntry = false) {
     contextMenu = undefined;
     for (const id of pending.keys()) service?.postMessage({ id });
     for (const controller of providerRequests.values()) controller.abort();
+    for (const controller of jiraRequests.values()) controller.abort();
     providers?.deviceCancel();
     providers?.gitlabCancel();
   });
@@ -699,6 +717,7 @@ export function startDesktop(
           pending.size ||
           providerRequests.size ||
           aiRequests.size ||
+          jiraRequests.size ||
           terminals.running
         )
           return {
@@ -1062,6 +1081,114 @@ export function startDesktop(
               kind: 'error',
               code: 'AI_REQUEST_FAILED',
               message: 'The AI assistant request could not be completed.',
+            };
+          }
+        }
+        if (request.method === 'jiraCopyIssueKey') {
+          clipboard.writeText(request.issueKey);
+          return resultSchema.parse({ kind: 'jiraKeyCopied', issueKey: request.issueKey });
+        }
+        if (
+          request.method === 'jiraAccounts' ||
+          request.method === 'jiraConnect' ||
+          request.method === 'jiraVerify' ||
+          request.method === 'jiraDisconnect' ||
+          request.method === 'jiraProjects' ||
+          request.method === 'jiraProjectDetails' ||
+          request.method === 'jiraIssues' ||
+          request.method === 'jiraIssue' ||
+          request.method === 'jiraPreviewWrite' ||
+          request.method === 'jiraWriteIssue'
+        ) {
+          const jira = getJiraService();
+          const controller = new AbortController();
+          jiraRequests.set(request.id, controller);
+          try {
+            if (request.method === 'jiraAccounts')
+              return resultSchema.parse({ kind: 'jiraAccounts', state: await jira.accounts() });
+            if (request.method === 'jiraConnect')
+              return resultSchema.parse({
+                kind: 'jiraAccounts',
+                state: await jira.connect(request.options, controller.signal),
+              });
+            if (request.method === 'jiraVerify')
+              return resultSchema.parse({
+                kind: 'jiraAccounts',
+                state: await jira.verify(request.accountId, controller.signal),
+              });
+            if (request.method === 'jiraDisconnect')
+              return resultSchema.parse({
+                kind: 'jiraAccounts',
+                state: await jira.disconnect(request.accountId),
+              });
+            if (request.method === 'jiraProjects')
+              return resultSchema.parse({
+                kind: 'jiraProjects',
+                page: await jira.projects(
+                  request.accountId,
+                  request.startAt ?? 0,
+                  controller.signal,
+                ),
+              });
+            if (request.method === 'jiraProjectDetails')
+              return resultSchema.parse({
+                kind: 'jiraProjectDetails',
+                project: await jira.projectDetails(
+                  request.accountId,
+                  request.projectKey,
+                  controller.signal,
+                ),
+              });
+            if (request.method === 'jiraIssues')
+              return resultSchema.parse({
+                kind: 'jiraIssues',
+                page: await jira.issues(request.accountId, request.options, controller.signal),
+              });
+            if (request.method === 'jiraIssue')
+              return resultSchema.parse({
+                kind: 'jiraIssue',
+                issue: await jira.issue(request.accountId, request.issueKey, controller.signal),
+              });
+            if (request.method === 'jiraPreviewWrite')
+              return resultSchema.parse({
+                kind: 'jiraWritePreview',
+                preview: await jira.previewWrite(
+                  request.accountId,
+                  request.intent,
+                  controller.signal,
+                ),
+              });
+            return resultSchema.parse({
+              kind: 'jiraIssueWritten',
+              result: await jira.writeIssue(request.accountId, request.options, controller.signal),
+            });
+          } catch (error) {
+            if (error instanceof JiraError && error.code === 'JIRA_WRITE_UNCERTAIN')
+              return {
+                kind: 'error',
+                code: error.code,
+                message: error.message,
+                ...(error.retryAt !== undefined ? { retryAt: error.retryAt } : {}),
+              };
+            if (
+              (error instanceof JiraError && error.code === 'CANCELLED') ||
+              (error instanceof Error && error.name === 'AbortError') ||
+              cancelled.has(request.id)
+            )
+              return { kind: 'cancelled' };
+            if (error instanceof JiraError || error instanceof JiraCredentialError)
+              return {
+                kind: 'error',
+                code: error.code,
+                message: error.message,
+                ...(error instanceof JiraError && error.retryAt !== undefined
+                  ? { retryAt: error.retryAt }
+                  : {}),
+              };
+            return {
+              kind: 'error',
+              code: 'JIRA_REQUEST',
+              message: 'The Jira request could not be completed.',
             };
           }
         }
@@ -2055,6 +2182,7 @@ export function startDesktop(
       } finally {
         providerRequests.delete(request.id);
         aiRequests.delete(request.id);
+        jiraRequests.delete(request.id);
       }
     };
     let firstMountPending = true;
@@ -2161,6 +2289,7 @@ export function startDesktop(
         service?.postMessage({ id });
         providerRequests.get(id)?.abort();
         aiRequests.get(id)?.abort();
+        jiraRequests.get(id)?.abort();
       }
     });
     appSettings ??= new AppSettings(app.getPath('userData'));
@@ -2225,9 +2354,11 @@ export function startDesktop(
     providers?.gitlabCancel();
     for (const controller of providerRequests.values()) controller.abort();
     for (const controller of aiRequests.values()) controller.abort();
+    for (const controller of jiraRequests.values()) controller.abort();
     if (
       !service &&
       !providers &&
+      !jiraService &&
       !appSettings &&
       !repositoryTabs &&
       !commitDrafts &&
@@ -2249,6 +2380,7 @@ export function startDesktop(
       updatesClosed,
       stopped,
       providers?.idle(),
+      jiraService?.idle(),
       appSettings?.idle(),
       repositoryTabs?.idle(),
       crashReports?.idle(),

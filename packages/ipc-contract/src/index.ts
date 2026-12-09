@@ -22,6 +22,8 @@ import { externalToolsRequests, externalToolsResults } from './external-tools.js
 export * from './external-tools.js';
 import { aiRequests, aiResults } from './ai.js';
 export * from './ai.js';
+import { jiraRequests, jiraResults } from './jira.js';
+export * from './jira.js';
 import { agentStatusRequests, agentStatusResults, agentStatusEvents } from './agent-status.js';
 export * from './agent-status.js';
 import { userPreferencesRequests, userPreferencesResults } from './preferences.js';
@@ -1525,6 +1527,7 @@ export const requestSchema = z.discriminatedUnion('method', [
   ...contextMenuRequests,
   ...externalToolsRequests,
   ...aiRequests,
+  ...jiraRequests,
   ...agentStatusRequests,
   ...userPreferencesRequests,
   worktreeAddRequest,
@@ -2211,6 +2214,7 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repositoryTabs'), state: repositoryTabsStateSchema }).strict(),
   ...externalToolsResults,
   ...aiResults,
+  ...jiraResults,
   ...agentStatusResults,
   ...userPreferencesResults,
   z

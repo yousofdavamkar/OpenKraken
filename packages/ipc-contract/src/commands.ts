@@ -260,6 +260,11 @@ export const commandCatalog = {
     category: 'Integrations',
     keywords: 'issue tracker tickets',
   },
+  'providers.jira': {
+    label: 'Jira issues',
+    category: 'Integrations',
+    keywords: 'jira atlassian cloud server datacenter issue tracker tickets jql',
+  },
 } as const;
 export type CommandId = keyof typeof commandCatalog;
 export const commandIds = Object.keys(commandCatalog) as CommandId[];
