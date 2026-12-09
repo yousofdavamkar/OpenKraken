@@ -7,8 +7,20 @@ export * from './merge-drafts.js';
 import { pullDraftRequests, pullDraftResults } from './pull-drafts.js';
 export * from './pull-drafts.js';
 import type { HistoryPageReply, SnapshotBodies } from './page-transfer.js';
-import { canCompactRef, objectIdPattern, packedRefKind, validCompactRef } from './compact-refs.js';
-export { expandGitServiceResult, serializeLegacySnapshot } from './compact-refs.js';
+import {
+  canCompactRef,
+  isHexOid,
+  objectIdPattern,
+  packedRefKind,
+  validCompactRef,
+  validatePackedCompactRefs,
+} from './compact-refs.js';
+export {
+  expandGitServiceResult,
+  serializeLegacySnapshot,
+  unpackCompactSnapshot,
+  validatePackedCompactRefs,
+} from './compact-refs.js';
 import { crashReportingStateSchema } from './crash-reports.js';
 import { updatesRequests, updatesStateSchema } from './updates.js';
 export * from './updates.js';
@@ -295,6 +307,81 @@ export const commitSchema = z
     isStash: z.boolean(),
   })
   .strict();
+function countKeys(obj: Record<string, unknown>) {
+  let count = 0;
+  for (const _ in obj) count++;
+  return count;
+}
+function parseCommitValue(raw: unknown): z.infer<typeof commitSchema> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return;
+  const rec = raw as Record<string, unknown>;
+  if (
+    !isHexOid(rec.oid) ||
+    !Array.isArray(rec.parents) ||
+    typeof rec.summary !== 'string' ||
+    typeof rec.body !== 'string' ||
+    typeof rec.isStash !== 'boolean'
+  )
+    return;
+  const rawParents = rec.parents;
+  for (let i = 0; i < rawParents.length; i++) {
+    if (!isHexOid(rawParents[i])) return;
+  }
+  const authorRaw = rec.author;
+  if (typeof authorRaw !== 'object' || authorRaw === null || Array.isArray(authorRaw)) return;
+  const a = authorRaw as Record<string, unknown>;
+  if (
+    typeof a.name !== 'string' ||
+    typeof a.email !== 'string' ||
+    typeof a.time !== 'number' ||
+    !Number.isSafeInteger(a.time) ||
+    typeof a.tzOffsetMin !== 'number' ||
+    !Number.isSafeInteger(a.tzOffsetMin)
+  )
+    return;
+  const committerRaw = rec.committer;
+  if (typeof committerRaw !== 'object' || committerRaw === null || Array.isArray(committerRaw))
+    return;
+  const c = committerRaw as Record<string, unknown>;
+  if (
+    typeof c.name !== 'string' ||
+    typeof c.email !== 'string' ||
+    typeof c.time !== 'number' ||
+    !Number.isSafeInteger(c.time) ||
+    typeof c.tzOffsetMin !== 'number' ||
+    !Number.isSafeInteger(c.tzOffsetMin)
+  )
+    return;
+  if (countKeys(rec) !== 7 || countKeys(a) !== 4 || countKeys(c) !== 4) return;
+  if (
+    Object.getPrototypeOf(rec) === Object.prototype &&
+    Object.getPrototypeOf(a) === Object.prototype &&
+    Object.getPrototypeOf(c) === Object.prototype
+  ) {
+    return rec as z.infer<typeof commitSchema>;
+  }
+  return {
+    oid: rec.oid,
+    parents: rawParents.slice() as string[],
+    author: { name: a.name, email: a.email, time: a.time, tzOffsetMin: a.tzOffsetMin },
+    committer: { name: c.name, email: c.email, time: c.time, tzOffsetMin: c.tzOffsetMin },
+    summary: rec.summary,
+    body: rec.body,
+    isStash: rec.isStash,
+  };
+}
+const commitListSchema = z.custom<unknown[]>(Array.isArray).transform((rows, ctx) => {
+  const commits = new Array<z.infer<typeof commitSchema>>(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    const parsed = parseCommitValue(rows[i]);
+    if (!parsed) {
+      ctx.addIssue({ code: 'custom', path: [i], message: 'Invalid commit' });
+      return z.NEVER;
+    }
+    commits[i] = parsed;
+  }
+  return commits;
+});
 export const statusEntrySchema = z
   .object({
     path: z.string(),
@@ -476,7 +563,7 @@ export const snapshotSchema = z
     repository: repositorySchema,
     refs: z.array(refSchema),
     status: statusSchema,
-    commits: z.array(commitSchema),
+    commits: commitListSchema,
     hasMore: z.boolean(),
     cursor: z.string().uuid(),
     elapsedMs: z.number(),
@@ -3168,7 +3255,7 @@ export const resultSchema = z.discriminatedUnion('kind', [
       kind: z.literal('page'),
       cursor: z.string().uuid(),
       offset: z.number().int().nonnegative(),
-      commits: z.array(commitSchema),
+      commits: commitListSchema,
       hasMore: z.boolean(),
     })
     .strict(),
@@ -3176,7 +3263,7 @@ export const resultSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('search'),
       cursor: z.string().uuid(),
-      commits: z.array(commitSchema),
+      commits: commitListSchema,
       truncated: z.boolean(),
     })
     .strict(),
@@ -3200,24 +3287,25 @@ export const resultSchema = z.discriminatedUnion('kind', [
     .strict(),
 ]);
 const compactRefThreshold = 10000;
-const compactRefsSchema = z.array(z.unknown()).transform((rows, ctx) => {
+const compactRefsSchema = z.custom<unknown[]>(Array.isArray).transform((rows, ctx) => {
   let hasTarget = false;
-  const refs: (string | Ref)[] = [];
-  for (const [index, row] of rows.entries()) {
+  const refs = new Array<string | Ref>(rows.length);
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
     if (typeof row === 'string') {
       if (
-        row.startsWith('refs/')
+        row.charCodeAt(0) === 114 && row.startsWith('refs/')
           ? hasTarget && packedRefKind(row) !== undefined
           : validCompactRef(row)
       ) {
         hasTarget = true;
-        refs.push(row);
+        refs[index] = row;
         continue;
       }
     } else {
       const parsed = refSchema.safeParse(row);
       if (parsed.success) {
-        refs.push(parsed.data);
+        refs[index] = parsed.data;
         continue;
       }
     }
@@ -3244,20 +3332,21 @@ function plainAnnotatedTag(ref: Ref) {
     ref.upstream === undefined
   );
 }
-const aliasedTagRefsSchema = z.array(z.unknown()).transform((rows, ctx) => {
+const aliasedTagRefsSchema = z.custom<unknown[]>(Array.isArray).transform((rows, ctx) => {
   let acceptsAlias = false;
-  const refs: (Ref | string)[] = [];
-  for (const [index, row] of rows.entries()) {
+  const refs = new Array<Ref | string>(rows.length);
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
     if (typeof row === 'string') {
       if (acceptsAlias && row.startsWith(tagPrefix) && row.length > tagPrefix.length) {
-        refs.push(row);
+        refs[index] = row;
         continue;
       }
     } else {
       const full = refSchema.safeParse(row);
       if (full.success) {
         acceptsAlias = plainAnnotatedTag(full.data);
-        refs.push(full.data);
+        refs[index] = full.data;
         continue;
       }
     }
@@ -3271,7 +3360,9 @@ export function encodeAliasedTagRefs(source: Ref[]) {
   if (source.length < compactRefThreshold) return;
   let previous: Ref | undefined;
   let aliases = 0;
-  const rows = source.map((ref) => {
+  const rows = new Array<Ref | string>(source.length);
+  for (let i = 0; i < source.length; i++) {
+    const ref = source[i]!;
     if (plainAnnotatedTag(ref)) {
       if (
         previous &&
@@ -3281,12 +3372,13 @@ export function encodeAliasedTagRefs(source: Ref[]) {
         ref.shortName.length
       ) {
         aliases++;
-        return ref.name;
+        rows[i] = ref.name;
+        continue;
       }
       previous = ref;
     } else previous = undefined;
-    return ref;
-  });
+    rows[i] = ref;
+  }
   if (aliases * 2 >= source.length) return rows;
 }
 
@@ -3311,6 +3403,25 @@ export const snapshotPartSchema = z.discriminatedUnion('snapshotPart', [
     .object({
       id: requestId,
       transferId: requestId,
+      snapshotPart: z.literal('packedRefs'),
+      packedRefs: z.string(),
+      richRefs: z.array(refSchema),
+      refCount: z.number().int().min(compactRefThreshold),
+    })
+    .strict()
+    .superRefine((part, ctx) => {
+      if (!validatePackedCompactRefs(part.packedRefs, part.richRefs.length, part.refCount)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['packedRefs'],
+          message: 'Invalid compact reference',
+        });
+      }
+    }),
+  z
+    .object({
+      id: requestId,
+      transferId: requestId,
       snapshotPart: z.literal('complete'),
       refCount: z.number().int().min(compactRefThreshold),
       snapshot: snapshotSchema.omit({ refs: true }).strict(),
@@ -3329,14 +3440,77 @@ export function encodeSnapshotRefs(source: Ref[]) {
   if (source.length < compactRefThreshold) return;
   let previousTarget: string | undefined;
   let compactCount = 0;
-  const refs = source.map((ref) => {
-    if (!canCompactRef(ref)) return ref;
+  const refs = new Array<Ref | string>(source.length);
+  for (let i = 0; i < source.length; i++) {
+    const ref = source[i]!;
+    if (!canCompactRef(ref)) {
+      refs[i] = ref;
+      continue;
+    }
     compactCount++;
-    if (ref.target === previousTarget) return ref.name;
+    if (ref.target === previousTarget) {
+      refs[i] = ref.name;
+      continue;
+    }
     previousTarget = ref.target;
-    return ref.target + ':' + ref.name;
-  });
+    refs[i] = ref.target + ':' + ref.name;
+  }
   if (compactCount * 2 >= refs.length) return refs;
+}
+
+export function encodePackedRefSlice(source: readonly Ref[], start = 0, end = source.length) {
+  const count = end - start;
+  let previousTarget: string | undefined;
+  let compactCount = 0;
+  const tokens = new Array<string>(count);
+  const richRefs: Ref[] = [];
+  for (let i = start, out = 0; i < end; i++, out++) {
+    const ref = source[i]!;
+    if (
+      ref.objectType === 'commit' &&
+      ref.peeledType === '' &&
+      ref.peeled === undefined &&
+      ref.isHead === false &&
+      ref.upstream === undefined
+    ) {
+      const kind = ref.kind;
+      const prefix =
+        kind === 'tag'
+          ? 'refs/tags/'
+          : kind === 'local'
+            ? 'refs/heads/'
+            : kind === 'remote'
+              ? 'refs/remotes/'
+              : '';
+      if (
+        prefix !== '' &&
+        ref.name.length === prefix.length + ref.shortName.length &&
+        ref.name.startsWith(prefix) &&
+        ref.name.endsWith(ref.shortName) &&
+        ref.target.indexOf(':') === -1 &&
+        ref.name.indexOf('\0') === -1
+      ) {
+        compactCount++;
+        if (ref.target === previousTarget) {
+          tokens[out] = ref.name;
+        } else {
+          previousTarget = ref.target;
+          tokens[out] = ref.target + ':' + ref.name;
+        }
+        continue;
+      }
+    }
+    tokens[out] = '';
+    richRefs.push(ref);
+  }
+  return { packed: tokens.join('\0'), richRefs, compactCount, count };
+}
+
+export function encodePackedSnapshotRefs(source: Ref[]) {
+  if (source.length < compactRefThreshold) return;
+  const slice = encodePackedRefSlice(source, 0, source.length);
+  if (slice.compactCount * 2 >= source.length)
+    return { packedRefs: slice.packed, richRefs: slice.richRefs, refCount: source.length };
 }
 
 export function encodeGitServiceResult(result: Result) {
@@ -3357,20 +3531,35 @@ export type Snapshot = z.infer<typeof snapshotSchema>;
 export type Request = z.infer<typeof requestSchema>;
 export type ServiceRequest = z.infer<typeof serviceRequestSchema>;
 export type Result = z.infer<typeof resultSchema>;
-// Only a validated, completed staged opening can produce a tag-alias snapshot.
+// Only a validated, completed staged opening can produce a tag-alias or packed-compact snapshot.
 export type ServiceResult =
   | z.infer<typeof serviceResponseSchema>['result']
   | {
       kind: 'tagAliasSnapshot';
       snapshot: Omit<Snapshot, 'refs'> & { refs: (Ref | string)[] };
+    }
+  | {
+      kind: 'packedCompactSnapshot';
+      snapshot: Omit<Snapshot, 'refs'> & {
+        packedRefs: string;
+        richRefs: Ref[];
+        refCount: number;
+      };
     };
 export {
   encodeHistoryPage,
   decodeHistoryPage,
   encodeSnapshotBodies,
   decodeSnapshotBodies,
+  prepareSnapshotBodies,
+  expandSnapshotBodies,
 } from './page-transfer.js';
-export type { HistoryPageTransfer, HistoryPageReply, SnapshotBodies } from './page-transfer.js';
+export type {
+  HistoryPageTransfer,
+  HistoryPageReply,
+  SnapshotBodies,
+  PreparedSnapshotBodies,
+} from './page-transfer.js';
 export type SnapshotRequest = Extract<Request, { method: (typeof snapshotMethods)[number] }>;
 const snapshotMethods = [
   'open',

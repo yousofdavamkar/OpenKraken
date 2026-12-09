@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import { create } from 'zustand';
 import { useMessages } from './messages.js';
 interface AvatarState {
@@ -91,8 +91,10 @@ export function AvatarSettings() {
     </label>
   );
 }
-export function AuthorAvatar({ name, email }: { name: string; email: string }) {
-  const image = useAvatars((state) => (state.enabled ? state.images[normalize(email)] : undefined));
+const initialsCache = new Map<string, string>();
+function computeInitials(name: string) {
+  const cached = initialsCache.get(name);
+  if (cached !== undefined) return cached;
   const initials =
     name
       .trim()
@@ -101,6 +103,19 @@ export function AuthorAvatar({ name, email }: { name: string; email: string }) {
       .map((part) => Array.from(part)[0] ?? '')
       .join('')
       .toUpperCase() || '?';
+  if (initialsCache.size >= 1024) initialsCache.clear();
+  initialsCache.set(name, initials);
+  return initials;
+}
+export const AuthorAvatar = memo(function AuthorAvatar({
+  name,
+  email,
+}: {
+  name: string;
+  email: string;
+}) {
+  const image = useAvatars((state) => (state.enabled ? state.images[normalize(email)] : undefined));
+  const initials = image ? '' : computeInitials(name);
   return image ? (
     <img
       className="author-avatar"
@@ -117,12 +132,12 @@ export function AuthorAvatar({ name, email }: { name: string; email: string }) {
       {initials}
     </span>
   );
-}
+});
 export function useVisibleAvatars(emails: string[]) {
   const enabled = useAvatars((s) => s.enabled),
     load = useAvatars((s) => s.load);
-  const key = [...new Set(emails)].sort().join('\n');
+  const key = enabled ? [...new Set(emails)].sort().join('\n') : '';
   useEffect(() => {
-    if (enabled) void load(key.split('\n'));
+    if (enabled && key) void load(key.split('\n'));
   }, [key, enabled, load]);
 }

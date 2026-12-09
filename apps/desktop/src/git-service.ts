@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   encodeGitServiceResult,
+  encodePackedSnapshotRefs,
   encodeSnapshotRefs,
   encodeAliasedTagRefs,
   serviceRequestSchema,
@@ -17,6 +18,7 @@ import {
   RepositoryWatcher,
   AskpassBroker,
   redactGitMessage,
+  type PrebuiltPackedRefs,
 } from '@openkraken/git-core';
 const parent = process.parentPort;
 if (!parent) throw new Error('Git service requires a parent port');
@@ -87,17 +89,30 @@ function getService() {
   return (service ??= locateGit(process.env.OPENKRAKEN_GIT)
     .then((git) => {
       gitPath = git.path;
-      return new RepositoryService(git.path, { dataDir: process.argv[2], editorHelper });
+      const [major, minor] = git.version.split('.').map(Number);
+      const pagingSupported =
+        major !== undefined && minor !== undefined
+          ? major > 2 || (major === 2 && minor >= 51)
+          : undefined;
+      return new RepositoryService(git.path, {
+        dataDir: process.argv[2],
+        editorHelper,
+        gitVersion: git.rawVersion,
+        pagingSupported,
+      });
     })
     .catch((error: unknown) => {
       service = undefined;
       throw error;
     }));
 }
+// Pre-warm Git discovery while the main window finishes loading.
+void getService().catch(() => {});
 async function execute(
   request: ServiceRequest,
   signal: AbortSignal,
   observeRefs?: (refs: Ref[]) => void,
+  prepareRefs?: (refs: Ref[], prebuilt?: PrebuiltPackedRefs) => void,
 ): Promise<Result> {
   if (request.method === 'answerEditor') {
     const prompt = editorPrompts.get(request.promptId);
@@ -168,7 +183,7 @@ async function execute(
       )
     : undefined;
   try {
-    return await executeGit(request, signal, scope?.environment, observeRefs);
+    return await executeGit(request, signal, scope?.environment, observeRefs, prepareRefs);
   } finally {
     scope?.close();
   }
@@ -178,6 +193,7 @@ async function executeGit(
   signal: AbortSignal,
   auth?: NodeJS.ProcessEnv,
   observeRefs?: (refs: Ref[]) => void,
+  prepareRefs?: (refs: Ref[], prebuilt?: PrebuiltPackedRefs) => void,
 ): Promise<Result> {
   const git = await getService();
   let lastProgress = 0;
@@ -724,12 +740,12 @@ async function executeGit(
               )
             : request.method === 'init'
               ? await git.init(request.path, request.branch, signal)
-              : await git.open(request.path, signal);
+              : await git.open(request.path, signal, { preloadSnapshot: true });
   const initialWatcher = 'path' in repo ? prepareWatcher(repo) : undefined;
   try {
     const snapshot = await (initialWatcher
       ? initialWatcher.primeObservedSnapshot(() =>
-          git.observeInitialSnapshot(repo.id, signal, observeRefs),
+          git.observeInitialSnapshot(repo.id, signal, observeRefs, prepareRefs),
         )
       : git.snapshot(
           repo.id,
@@ -817,20 +833,63 @@ parent.on('message', (event) => {
   const transferId = request.method === 'open' ? request.transferId : undefined;
   let sentRefs: Ref[] | undefined;
   let ordinaryRefs: Ref[] | undefined;
+  let preparedPacked:
+    { source: Ref[]; packed: ReturnType<typeof encodePackedSnapshotRefs> } | undefined;
+  const assemblePackedRefs = (source: Ref[], prebuilt?: PrebuiltPackedRefs) => {
+    if (source.length < 16000) return undefined;
+    if (prebuilt && prebuilt.refCount === source.length) {
+      if (prebuilt.compactCount * 2 < source.length) return undefined;
+      const joined = new Array<string>(prebuilt.tokenChunks.length);
+      for (let i = 0; i < prebuilt.tokenChunks.length; i++)
+        joined[i] = prebuilt.tokenChunks[i]!.join('\0');
+      return {
+        packedRefs: joined.join('\0'),
+        richRefs: prebuilt.richRefs,
+        refCount: source.length,
+      };
+    }
+    return encodePackedSnapshotRefs(source);
+  };
+  const prepareRefs = (source: Ref[], prebuilt?: PrebuiltPackedRefs) => {
+    if (source.length >= 16000) {
+      preparedPacked = { source, packed: assemblePackedRefs(source, prebuilt) };
+    }
+  };
   const sendRefs = (source: Ref[]) => {
-    const refs = encodeSnapshotRefs(source);
-    if (refs) parent.postMessage({ id: request.id, transferId, snapshotPart: 'refs', refs });
-    else {
-      const aliases = encodeAliasedTagRefs(source);
-      if (!aliases) {
-        ordinaryRefs = source;
-        return;
+    const packed =
+      source.length >= 16000
+        ? preparedPacked?.source === source
+          ? preparedPacked.packed
+          : assemblePackedRefs(source)
+        : undefined;
+    preparedPacked = undefined;
+    if (packed) {
+      parent.postMessage({ id: request.id, transferId, snapshotPart: 'packedRefs', ...packed });
+    } else {
+      const refs = encodeSnapshotRefs(source);
+      if (refs) parent.postMessage({ id: request.id, transferId, snapshotPart: 'refs', refs });
+      else {
+        const aliases = encodeAliasedTagRefs(source);
+        if (!aliases) {
+          ordinaryRefs = source;
+          return;
+        }
+        parent.postMessage({
+          id: request.id,
+          transferId,
+          snapshotPart: 'tagAliases',
+          refs: aliases,
+        });
       }
-      parent.postMessage({ id: request.id, transferId, snapshotPart: 'tagAliases', refs: aliases });
     }
     sentRefs = source;
   };
-  execute(request, controller.signal, transferId ? sendRefs : undefined)
+  execute(
+    request,
+    controller.signal,
+    transferId ? sendRefs : undefined,
+    transferId ? prepareRefs : undefined,
+  )
     .then((result) => {
       if (result.kind === 'snapshot' && sentRefs === result.snapshot.refs) {
         const { refs, ...snapshot } = result.snapshot;

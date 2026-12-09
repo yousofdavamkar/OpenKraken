@@ -514,3 +514,105 @@ test.each([false, true])(
     ).toMatchObject({ kind: 'layout', offset: 2 });
   },
 );
+
+test('deferSearch computes identical layout from topology-only commits and indexes deferred documents', () => {
+  const engine = new GraphEngine(true);
+  const full = documents(60);
+  const topo = (list: GraphDocument[]) =>
+    list.map((commit) => ({
+      oid: commit.oid,
+      parents: commit.parents,
+      isStash: commit.isStash,
+    }));
+
+  const first = engine.handle({
+    id: 1,
+    generation: 'g1',
+    method: 'reset',
+    offset: 0,
+    commits: topo(full.slice(0, 40)),
+    deferSearch: true,
+  });
+  expect(first.kind).toBe('layout');
+  expect(engine.indexPending(10)).toBe(false);
+
+  const appended = engine.handle({
+    id: 2,
+    generation: 'g1',
+    method: 'append',
+    offset: 40,
+    commits: topo(full.slice(40)),
+    deferSearch: true,
+  });
+  if (first.kind !== 'layout' || appended.kind !== 'layout') throw new Error('Expected layouts');
+  expect([...first.rows, ...appended.rows]).toEqual(allocateLanes(full).rows);
+
+  // Stale generation indexDocuments is ignored without corrupting the active generation.
+  expect(
+    engine.handle({
+      id: 3,
+      generation: 'stale',
+      method: 'indexDocuments',
+      documents: full,
+    }),
+  ).toMatchObject({ kind: 'matches', generation: 'g1', oids: [] });
+  expect(engine.indexPending(10)).toBe(false);
+  expect(
+    engine.handle({ id: 30, generation: 'g1', method: 'search', query: 'hidden phrase' }),
+  ).toMatchObject({ kind: 'matches', oids: [] });
+
+  expect(
+    engine.handle({
+      id: 4,
+      generation: 'g1',
+      method: 'indexDocuments',
+      documents: full,
+    }),
+  ).toMatchObject({ kind: 'matches', generation: 'g1', oids: [] });
+  expect(engine.indexPending(15)).toBe(true);
+
+  // Search flushes remaining deferred documents synchronously.
+  expect(
+    engine.handle({ id: 5, generation: 'g1', method: 'search', query: 'hidden phrase' }),
+  ).toMatchObject({ kind: 'matches', oids: ['5'] });
+  expect(engine.indexPending(15)).toBe(false);
+
+  // Refresh with deferSearch preserves converged layout and replaces search documents on indexDocuments.
+  const updated = structuredClone(full);
+  updated[3]!.summary = 'Refreshed summary';
+  const refreshed = engine.handle({
+    id: 6,
+    generation: 'g2',
+    baseGeneration: 'g1',
+    method: 'refresh',
+    offset: 0,
+    commits: topo(updated),
+    deferSearch: true,
+  });
+  expect(refreshed).toMatchObject({ kind: 'layout', offset: 60, rows: [] });
+  engine.handle({
+    id: 7,
+    generation: 'g2',
+    method: 'indexDocuments',
+    documents: updated,
+  });
+  expect(
+    engine.handle({
+      id: 8,
+      generation: 'g2',
+      method: 'updateSearchDocument',
+      document: {
+        oid: '10',
+        summary: 'Patched deferred doc',
+        body: '',
+        author: { name: 'Zoë Writer', email: 'zoe@example.test' },
+      },
+    }),
+  ).toMatchObject({ kind: 'documentUpdated', oid: '10' });
+  expect(
+    engine.handle({ id: 9, generation: 'g2', method: 'search', query: 'Patched deferred' }),
+  ).toMatchObject({ kind: 'matches', oids: ['10'] });
+  expect(
+    engine.handle({ id: 10, generation: 'g2', method: 'search', query: 'Refreshed summary' }),
+  ).toMatchObject({ kind: 'matches', oids: ['3'] });
+});

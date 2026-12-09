@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  createTargetRefBucketCollector,
   locateRow,
   navigationTarget,
   projectCommits,
@@ -336,4 +337,53 @@ test('soloing a ref reveals it and retains a pin only when it points to that ref
     pinnedRef: 'main',
   });
   expect(original).toEqual({ hiddenRefs: ['topic', 'other'], pinnedRef: 'main' });
+});
+
+test('createTargetRefBucketCollector matches refsByTarget and caches frozen ref arrays', () => {
+  const view = { hiddenRefs: [] as string[] };
+  const refs: Ref[] = Array.from({ length: 10500 }, (_, i) => ({
+    name: `refs/tags/t-${String(i).padStart(5, '0')}`,
+    shortName: `t-${String(i).padStart(5, '0')}`,
+    kind: 'tag',
+    target: i.toString(16).padStart(40, '0'),
+    objectType: 'commit',
+    peeledType: '',
+    isHead: false,
+  }));
+  const peeledTarget = refs[42]!.target;
+  refs.push(
+    {
+      name: 'refs/tags/annotated-alias',
+      shortName: 'annotated-alias',
+      kind: 'tag',
+      target: 'f'.repeat(40),
+      objectType: 'tag',
+      peeled: peeledTarget,
+      peeledType: 'commit',
+      isHead: false,
+    },
+    {
+      name: 'refs/heads/non-hex-prefix',
+      shortName: 'non-hex-prefix',
+      kind: 'local',
+      target: 'zz' + 'a'.repeat(38),
+      objectType: 'commit',
+      peeledType: '',
+      isHead: false,
+    },
+  );
+  const frozen = Object.freeze([...refs]);
+  const collector = createTargetRefBucketCollector();
+  for (const ref of frozen) collector.add(ref, ref.peeled ?? ref.target);
+  const collected = collector.commit(frozen, view);
+
+  // Subsequent refsByTarget on the same frozen array + view hits the committed cache.
+  expect(refsByTarget(frozen, view)).toBe(collected);
+  const fresh = refsByTarget([...refs], view);
+  expect(collected.get(peeledTarget)).toEqual(fresh.get(peeledTarget));
+  expect(collected.get('f'.repeat(40))).toBeUndefined();
+  expect(collected.get('zz' + 'a'.repeat(38))).toEqual(fresh.get('zz' + 'a'.repeat(38)));
+  expect(collected.get(refs[0]!.target)).toEqual([refs[0]]);
+  expect(collected.get(refs[10499]!.target)).toEqual([refs[10499]]);
+  expect(collected.size).toBe(fresh.size);
 });

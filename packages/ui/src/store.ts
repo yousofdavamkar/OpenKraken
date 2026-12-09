@@ -11,15 +11,17 @@ import type {
 } from '@openkraken/ipc-contract';
 import {
   decodeHistoryPage,
-  decodeSnapshotBodies,
-  expandGitServiceResult,
+  expandSnapshotBodies,
+  prepareSnapshotBodies,
 } from '@openkraken/ipc-contract';
 import { passageBuckets, refreshPassageBuckets } from '@openkraken/graph';
 import type { GraphRow, GraphPassage } from '@openkraken/graph';
 import { GraphClient } from './graph-client.js';
 import { MAX_CACHED_TABS, TabSnapshotCache, type CachedTabSnapshot } from './tab-cache.js';
 import {
+  createTargetRefBucketCollector,
   projectCommits,
+  refsByTarget,
   sameWorkingPaths,
   workingRow,
   workingRowKind,
@@ -27,6 +29,7 @@ import {
   singleSelection,
 } from './history-model.js';
 import type { DisplayCommit, Selection } from './history-model.js';
+import { createReferenceGroupCollector, groupReferences } from './reference-list.js';
 declare global {
   interface Window {
     openkraken: DesktopApi;
@@ -36,6 +39,96 @@ function rowPositions(rows: DisplayCommit[]) {
   const positions = new Map<string, number>();
   rows.forEach((row, index) => positions.set(row.oid, index));
   return positions;
+}
+function freezeCommits(commits: readonly Commit[]) {
+  if (Object.isFrozen(commits)) return;
+  for (let i = 0; i < commits.length; i++) {
+    const commit = commits[i]!;
+    if (Object.isFrozen(commit)) continue;
+    Object.freeze(commit.parents);
+    Object.freeze(commit.author);
+    Object.freeze(commit.committer);
+    Object.freeze(commit);
+  }
+  Object.freeze(commits);
+}
+function freezeRows(rows: readonly DisplayCommit[]) {
+  if (Object.isFrozen(rows)) return;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (Object.isFrozen(row)) continue;
+    if (row.kind !== 'commit') {
+      Object.freeze(row.parents);
+      Object.freeze(row.author);
+      Object.freeze(row.committer);
+    }
+    Object.freeze(row);
+  }
+  Object.freeze(rows);
+}
+function freezeLayout(rows: readonly GraphRow[]) {
+  if (Object.isFrozen(rows)) return;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (Object.isFrozen(row)) continue;
+    const edges = row.edges;
+    for (let j = 0; j < edges.length; j++) Object.freeze(edges[j]!);
+    Object.freeze(edges);
+    Object.freeze(row);
+  }
+  Object.freeze(rows);
+}
+function freezePassages(buckets: readonly GraphPassage[][]) {
+  if (Object.isFrozen(buckets)) return;
+  for (let i = 0; i < buckets.length; i++) {
+    const bucket = buckets[i]!;
+    if (Object.isFrozen(bucket)) continue;
+    for (let j = 0; j < bucket.length; j++) Object.freeze(bucket[j]!);
+    Object.freeze(bucket);
+  }
+  Object.freeze(buckets);
+}
+
+let cssIconsWarmed = false;
+const warmedCssIcons: HTMLImageElement[] = [];
+function warmCssIcons() {
+  if (cssIconsWarmed || typeof document === 'undefined' || typeof Image === 'undefined') return;
+  cssIconsWarmed = true;
+  try {
+    const seen = new Set<string>();
+    for (const sheet of document.styleSheets) {
+      let rules: CSSRuleList;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!rule || !('style' in rule)) continue;
+        const style = (rule as CSSStyleRule).style;
+        const icon = style.getPropertyValue('--icon');
+        if (!icon || !icon.includes('data:image/svg+xml')) continue;
+        const start = icon.indexOf('data:image/svg+xml');
+        const quote = start > 0 ? icon[start - 1] : '';
+        const end =
+          quote === '"' || quote === "'" ? icon.indexOf(quote, start) : icon.indexOf(')', start);
+        if (end <= start) continue;
+        const uri = icon.slice(start, end);
+        if (seen.has(uri)) continue;
+        seen.add(uri);
+        const img = new Image();
+        img.src = uri;
+        warmedCssIcons.push(img);
+        void img.decode?.().catch(() => {});
+      }
+    }
+  } catch {
+    /* Best-effort cache warm only. */
+  }
+}
+if (typeof window !== 'undefined') {
+  setTimeout(warmCssIcons, 0);
 }
 
 let client: GraphClient | undefined;
@@ -223,7 +316,7 @@ export const useRepository = create<State>()(
           ...layout.rows,
           ...previous.layout.slice(rows.length - layout.reusedTail, rows.length),
         ];
-        freeze(nextLayout, true);
+        freezeLayout(nextLayout);
         const passages = refreshPassageBuckets(
           previous.passages,
           layout.offset,
@@ -231,7 +324,7 @@ export const useRepository = create<State>()(
           rows.length,
           layout.passages,
         );
-        freeze(passages, true);
+        freezePassages(passages);
         set((s) => {
           s.snapshot = next;
           s.workingState = result.state;
@@ -294,28 +387,26 @@ export const useRepository = create<State>()(
           request.method !== 'refresh' ||
           get().snapshot?.repository.id !== request.repoId ||
           client?.failed
-        )
+        ) {
           candidate = new GraphClient();
+          warmCssIcons();
+        }
         const serialized = await window.openkraken.request(request, 'snapshot-bodies');
         const receivedAt = performance.now();
-        const decoded = decodeSnapshotBodies(serialized);
+        const prepared = prepareSnapshotBodies(serialized);
         const parsedAt = performance.now();
-        const result = expandGitServiceResult(decoded, { freezeCompactRefs: true });
         if (get().busy !== request.id) return;
-        if (result.kind === 'snapshot') {
-          performance.mark('repository-snapshot-response', {
-            detail: {
-              snapshotMs: result.snapshot.elapsedMs,
-              receivedAt,
-              parseMs: parsedAt - receivedAt,
-              expandMs: performance.now() - parsedAt,
-            },
-          });
-          const rows = projectCommits(result.snapshot.commits, result.snapshot, true);
+        const directSnapshot =
+          prepared.kind === 'ready' && prepared.result.kind === 'snapshot'
+            ? prepared.result.snapshot
+            : undefined;
+        if (prepared.kind === 'snapshot' || directSnapshot) {
+          const baseSnapshot = prepared.kind === 'snapshot' ? prepared.snapshot : directSnapshot!;
+          const rows = projectCommits(baseSnapshot.commits, baseSnapshot, true);
           const previous = get(),
             sameRepository =
               request.method === 'refresh' &&
-              previous.snapshot?.repository.id === result.snapshot.repository.id;
+              previous.snapshot?.repository.id === baseSnapshot.repository.id;
           // An append can advance the current worker while the picker or snapshot is pending.
           // Start a separate layout if that append has not reached the store yet.
           const existing =
@@ -325,15 +416,56 @@ export const useRepository = create<State>()(
             ...(existing
               ? ({ method: 'refresh', baseGeneration: previous.snapshot!.cursor } as const)
               : ({ method: 'reset' } as const)),
-            generation: result.snapshot.cursor,
+            generation: baseSnapshot.cursor,
             offset: 0,
             commits: rows,
-            pinnedOid: result.snapshot.pinnedOid,
+            pinnedOid: baseSnapshot.pinnedOid,
           });
-          // The graph worker owns a clone. Prepare immutable store data while it lays out the page.
-          freeze(result.snapshot, true);
-          freeze(rows, true);
+          // Overlap compact reference expansion, target bucketing, and immutable store
+          // preparation with worker layout in a single pass over large ref snapshots.
+          let snapshot: Snapshot;
+          let expandMs = 0;
+          let collector: ReturnType<typeof createTargetRefBucketCollector> | undefined;
+          let groupCollector: ReturnType<typeof createReferenceGroupCollector> | undefined;
+          if (prepared.kind === 'snapshot') {
+            const unfiltered =
+              !baseSnapshot.view.soloRef && baseSnapshot.view.hiddenRefs.length === 0;
+            if (unfiltered) collector = createTargetRefBucketCollector();
+            groupCollector = createReferenceGroupCollector();
+            const expandStart = performance.now();
+            const refs = prepared.expandRefs({
+              freezeRichRef: (ref) => freeze(ref, true),
+              freezeRefsArray: true,
+              onRef: collector
+                ? (ref, targetOid) => {
+                    collector!.add(ref, targetOid);
+                    groupCollector!.add(ref);
+                  }
+                : (ref) => {
+                    groupCollector!.add(ref);
+                  },
+            });
+            expandMs = performance.now() - expandStart;
+            snapshot = { ...baseSnapshot, refs };
+          } else {
+            snapshot = directSnapshot!;
+          }
+          performance.mark('repository-snapshot-response', {
+            detail: {
+              snapshotMs: snapshot.elapsedMs,
+              receivedAt,
+              parseMs: parsedAt - receivedAt,
+              expandMs,
+            },
+          });
+          freezeCommits(snapshot.commits);
+          freeze(snapshot, true);
+          freezeRows(rows);
           const available = rowPositions(rows);
+          if (collector) collector.commit(snapshot.refs, snapshot.view);
+          else if (snapshot.refs.length >= 1000) refsByTarget(snapshot.refs, snapshot.view);
+          if (groupCollector) groupCollector.commit(snapshot.refs);
+          else if (snapshot.refs.length >= 1000) groupReferences(snapshot.refs, '');
           const layout = await pendingLayout;
           if (layout.kind !== 'layout') throw new Error('Invalid graph response');
           if (get().busy !== request.id) return;
@@ -344,7 +476,7 @@ export const useRepository = create<State>()(
             ...layout.rows,
             ...previous.layout.slice(rows.length - layout.reusedTail, rows.length),
           ];
-          freeze(nextLayout, true);
+          freezeLayout(nextLayout);
           const nextPassages = refreshPassageBuckets(
             previous.passages,
             layout.offset,
@@ -352,7 +484,7 @@ export const useRepository = create<State>()(
             rows.length,
             layout.passages,
           );
-          freeze(nextPassages, true);
+          freezePassages(nextPassages);
           const query = sameRepository ? get().query : '';
           const previousSearch = get().searching;
           const retainedSearch =
@@ -362,26 +494,22 @@ export const useRepository = create<State>()(
             client = target;
             candidate = undefined;
           }
-          if (
-            previous.snapshot &&
-            previous.snapshot.repository.id !== result.snapshot.repository.id
-          ) {
+          if (previous.snapshot && previous.snapshot.repository.id !== snapshot.repository.id) {
             const outgoing = captureTabSnapshot(previous);
             if (outgoing) tabCache.set(outgoing.snapshot.repository.id, outgoing);
           }
-          tabCache.delete(result.snapshot.repository.id);
+          tabCache.delete(snapshot.repository.id);
           set((s) => {
-            s.snapshot = result.snapshot;
+            s.snapshot = snapshot;
             // Invalidate an outdated review, but keep matching state usable while
             // an unchanged background snapshot is refreshed.
             if (
               !sameRepository ||
-              JSON.stringify(s.workingState?.head) !==
-                JSON.stringify(result.snapshot.repository.head) ||
-              JSON.stringify(s.workingState?.status) !== JSON.stringify(result.snapshot.status)
+              JSON.stringify(s.workingState?.head) !== JSON.stringify(snapshot.repository.head) ||
+              JSON.stringify(s.workingState?.status) !== JSON.stringify(snapshot.status)
             )
               s.workingState = undefined;
-            if (previous.snapshot?.repository.id !== result.snapshot.repository.id) {
+            if (previous.snapshot?.repository.id !== snapshot.repository.id) {
               s.watcherMode = undefined;
             }
             s.rows = rows;
@@ -412,22 +540,29 @@ export const useRepository = create<State>()(
               anchorIndex: anchor ? available.get(anchor) : undefined,
               selected: selected.length ? selected : focus ? [focus] : [],
             };
+            if (!query) {
+              if (s.busy === request.id) s.busy = undefined;
+              if (s.syncing === request.id) s.syncing = undefined;
+            }
           });
           if (previousSearch && previousSearch !== retainedSearch)
             retireHistorySearch(previousSearch);
           performance.mark('repository-state-published');
           if (query) await updateLoadedMatches();
-        } else if (result.kind === 'error') throw new Error(result.message);
+        } else if (prepared.result.kind === 'error') throw new Error(prepared.result.message);
       } catch (error) {
         set((s) => {
           s.error = error instanceof Error ? error.message : String(error);
         });
       } finally {
         candidate?.close();
-        set((s) => {
-          if (s.busy === request.id) s.busy = undefined;
-          if (s.syncing === request.id) s.syncing = undefined;
-        });
+        const current = get();
+        if (current.busy === request.id || current.syncing === request.id) {
+          set((s) => {
+            if (s.busy === request.id) s.busy = undefined;
+            if (s.syncing === request.id) s.syncing = undefined;
+          });
+        }
       }
     },
     setView: async (view) => {
@@ -484,10 +619,11 @@ export const useRepository = create<State>()(
         const nextRows = [...current.rows, ...rows],
           nextLayout = [...current.layout, ...layout.rows];
         const nextPassages = passageBuckets(layout.passages, current.passages);
-        freeze(nextPassages, true);
+        freezePassages(nextPassages);
+        freezeCommits(nextSnapshot.commits);
         freeze(nextSnapshot, true);
-        freeze(nextRows, true);
-        freeze(nextLayout, true);
+        freezeRows(nextRows);
+        freezeLayout(nextLayout);
         set((s) => {
           s.snapshot = nextSnapshot;
           s.rows = nextRows;
@@ -683,8 +819,10 @@ export const useRepository = create<State>()(
           { id, method: 'reopenRepository', repoId },
           'snapshot-bodies',
         );
-        const decoded = decodeSnapshotBodies(serialized);
-        const result = expandGitServiceResult(decoded, { freezeCompactRefs: true });
+        const result = expandSnapshotBodies(serialized, {
+          freezeRichRef: (ref) => freeze(ref, true),
+          freezeRefsArray: true,
+        });
         if (get().busy !== id) return;
         if (result.kind === 'error') throw new Error(result.message);
         if (result.kind !== 'snapshot') throw new Error('Repository could not be reopened.');
@@ -696,14 +834,15 @@ export const useRepository = create<State>()(
           commits: rows,
           pinnedOid: result.snapshot.pinnedOid,
         });
+        freezeCommits(result.snapshot.commits);
         freeze(result.snapshot, true);
-        freeze(rows, true);
+        freezeRows(rows);
         const available = rowPositions(rows);
         const layout = await pendingLayout;
         if (layout.kind !== 'layout') throw new Error('Invalid graph response');
         if (get().busy !== id) return;
         const nextLayout = layout.rows;
-        freeze(nextLayout, true);
+        freezeLayout(nextLayout);
         const nextPassages = refreshPassageBuckets(
           [],
           0,
@@ -711,7 +850,7 @@ export const useRepository = create<State>()(
           rows.length,
           layout.passages,
         );
-        freeze(nextPassages, true);
+        freezePassages(nextPassages);
         querySequence++;
         client?.close();
         client = candidate;

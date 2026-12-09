@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { createFixture, fixtureGit } from '../test-fixtures/src/index.js';
 import { HistoryCursor } from './src/history.js';
-import { RepositoryService } from './src/repository.js';
+import {
+  RepositoryService,
+  PackedRefProofCursor,
+  extractPackedProofInput,
+} from './src/repository.js';
 import * as runner from './src/runner.js';
 
 const root = await mkdtemp(join(tmpdir(), 'openkraken-history-prefetch-'));
@@ -599,3 +603,180 @@ test.each([false, true])(
     }
   },
 );
+
+test('PackedRefProofCursor and extractPackedProofInput match ASCII, UTF-8, peeled tags, and skip stash/replace', () => {
+  const head = 'a'.repeat(40);
+  const c1 = '1'.repeat(40);
+  const c2 = '2'.repeat(40);
+  const tagObj = '3'.repeat(40);
+  const peeledCommit = '4'.repeat(40);
+  const stashOid = '5'.repeat(40);
+  const replaceOid = '6'.repeat(40);
+  const asciiBuf = Buffer.from(
+    [
+      '# pack-refs with: peeled fully-peeled sorted',
+      `${head} refs/heads/main`,
+      `${replaceOid} refs/replace/${c1}`,
+      `${stashOid} refs/stash`,
+      `${c1} refs/tags/a-plain`,
+      `${tagObj} refs/tags/b-annotated`,
+      `^${peeledCommit}`,
+      `${c2} refs/tags/c-plain`,
+      '',
+    ].join('\n'),
+  );
+  const extracted = extractPackedProofInput(asciiBuf, head);
+  expect(extracted?.toString('latin1')).toBe(`^${head}\n${head}\n${c1}\n${peeledCommit}\n${c2}\n`);
+
+  const cursor = new PackedRefProofCursor(asciiBuf);
+  expect(cursor.ascii).toBe(true);
+  expect(cursor.matches('refs/heads/main', head)).toBe(true);
+  expect(cursor.matches('refs/tags/a-plain', c1)).toBe(true);
+  // Annotated tag matches against its peeled commit OID, not the tag object OID.
+  expect(cursor.matches('refs/tags/b-annotated', tagObj)).toBe(false);
+  const cursor2 = new PackedRefProofCursor(asciiBuf);
+  expect(cursor2.matches('refs/heads/main', head)).toBe(true);
+  expect(cursor2.matches('refs/tags/a-plain', c1)).toBe(true);
+  expect(cursor2.matches('refs/tags/b-annotated', peeledCommit)).toBe(true);
+  expect(cursor2.matches('refs/tags/c-plain', c2)).toBe(true);
+  expect(cursor2.matches('refs/tags/d-missing', c2)).toBe(false);
+
+  const utf8Buf = Buffer.from(
+    `# pack-refs with: peeled fully-peeled sorted\n${c1} refs/tags/日本語\n${c2} refs/tags/最後\n`,
+    'utf8',
+  );
+  const utf8Cursor = new PackedRefProofCursor(utf8Buf);
+  expect(utf8Cursor.ascii).toBe(false);
+  expect(utf8Cursor.matches('refs/tags/日本語', c1)).toBe(true);
+  expect(utf8Cursor.matches('refs/tags/最後', c2)).toBe(true);
+  expect(utf8Cursor.matches('refs/tags/最後', c2)).toBe(false);
+});
+
+test.each(['all-refs', 'loose-ancestor', 'unmerged', 'stash'] as const)(
+  'large distinct-ref preload adopts HEAD proof or falls back safely (%s)',
+  async (mode) => {
+    const path = await clone('distinct-large-' + mode);
+    const dataDir = join(root, 'distinct-cache-' + mode);
+    const commits = fixtureGit(path, ['rev-list', 'HEAD']).split('\n');
+    const deletes = fixtureGit(path, ['for-each-ref', '--format=delete %(refname)', 'refs/tags']);
+    if (deletes) fixtureGit(path, ['update-ref', '--stdin'], deletes + '\n');
+    const commands = Array.from(
+      { length: 16500 },
+      (_, i) => `create refs/tags/d-${String(i).padStart(5, '0')} ${commits[i % commits.length]}\n`,
+    );
+    fixtureGit(path, ['update-ref', '--stdin'], commands.join(''));
+    fixtureGit(path, ['pack-refs', '--all']);
+    if (mode === 'loose-ancestor') {
+      fixtureGit(path, ['update-ref', 'refs/heads/loose-merged', commits[10]!]);
+    } else if (mode === 'unmerged') {
+      const tree = fixtureGit(path, ['rev-parse', 'HEAD^{tree}']);
+      const orphan = fixtureGit(path, ['commit-tree', tree, '-m', 'Unmerged distinct tip']);
+      fixtureGit(path, ['update-ref', 'refs/tags/zzz-unmerged', orphan]);
+      fixtureGit(path, ['pack-refs', '--all']);
+    } else if (mode === 'stash') {
+      const tree = fixtureGit(path, ['rev-parse', 'HEAD^{tree}']);
+      const stash = fixtureGit(path, ['commit-tree', tree, '-p', commits[0]!, '-m', 'WIP stash']);
+      fixtureGit(path, ['update-ref', 'refs/stash', stash]);
+    }
+    const service = new RepositoryService('git', { dataDir });
+    const native = runner.runGit;
+    const calls = vi.spyOn(runner, 'runGit').mockImplementation((git, args, options) => {
+      return native(git, args, options);
+    });
+    try {
+      const repo = await service.open(path, undefined, { preloadSnapshot: true });
+      const { snapshot } = await service.observeInitialSnapshot(repo.id);
+      const next = snapshot.hasMore
+        ? await service.page(repo.id, snapshot.cursor, snapshot.commits.length, 5000)
+        : { commits: [], hasMore: false };
+      expect(next.hasMore).toBe(false);
+      const expected = fixtureGit(path, [
+        'rev-list',
+        '--date-order',
+        '--parents',
+        ...(mode === 'stash' ? ['--exclude=refs/stash'] : []),
+        '--all',
+      ]).split('\n');
+      expect(
+        [...snapshot.commits, ...next.commits].map((c) => [c.oid, ...c.parents].join(' ')),
+      ).toEqual(expected);
+      if (mode === 'all-refs') {
+        expect(
+          calls.mock.calls.some(
+            ([, args]) =>
+              args.includes('rev-list') && args.includes('--max-count=1') && args.includes('--all'),
+          ),
+        ).toBe(true);
+      } else if (mode === 'loose-ancestor') {
+        expect(
+          calls.mock.calls.some(
+            ([, args]) =>
+              args.includes('rev-list') &&
+              args.includes('--max-count=1') &&
+              args.includes('--stdin'),
+          ),
+        ).toBe(true);
+      }
+      // Closing flushes the deferred cache write cleanly so a subsequent service can reuse it.
+      await service.dispose();
+      const warm = new RepositoryService('git', { dataDir });
+      try {
+        const reopened = await warm.open(path, undefined, { preloadSnapshot: true });
+        const { snapshot: warmSnap } = await warm.observeInitialSnapshot(reopened.id);
+        const warmNext = warmSnap.hasMore
+          ? await warm.page(reopened.id, warmSnap.cursor, warmSnap.commits.length, 5000)
+          : { commits: [], hasMore: false };
+        expect(
+          [...warmSnap.commits, ...warmNext.commits].map((c) => [c.oid, ...c.parents].join(' ')),
+        ).toEqual(expected);
+      } finally {
+        await warm.dispose();
+      }
+    } finally {
+      calls.mockRestore();
+      await service.dispose();
+    }
+  },
+);
+
+test('unused open preload is discarded cleanly on dispose and warm cached cursor close preserves cache', async () => {
+  const path = join(root, 'distinct-preload-cleanup');
+  createFixture(path, 'linear', 55);
+  fixtureGit(path, ['tag', '-d', 'annotated']);
+  const commits = fixtureGit(path, ['rev-list', '--max-count=55', 'HEAD']).split('\n');
+  fixtureGit(
+    path,
+    ['update-ref', '--stdin'],
+    Array.from(
+      { length: 12500 },
+      (_, i) => `create refs/tags/u-${String(i).padStart(5, '0')} ${commits[i % commits.length]}\n`,
+    ).join(''),
+  );
+  fixtureGit(path, ['pack-refs', '--all']);
+  const service = new RepositoryService('git');
+  await service.open(path, undefined, { preloadSnapshot: true });
+  await service.dispose();
+
+  // Closing a seeded HistoryCursor before its deferred setImmediate walk starts must not invalidate cache.
+  let invalidated = false;
+  const cursor = new HistoryCursor('git', path, [commits[0]!], [], {
+    commits: [
+      {
+        oid: commits[0]!,
+        parents: commits[1] ? [commits[1]] : [],
+        summary: 'seed',
+        body: '',
+        isStash: false,
+        author: { name: 'A', email: 'a@example.test', time: 1, tzOffsetMin: 0 },
+        committer: { name: 'A', email: 'a@example.test', time: 1, tzOffsetMin: 0 },
+      },
+    ],
+    hasMore: true,
+    invalidate: () => {
+      invalidated = true;
+    },
+  });
+  await cursor.close();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(invalidated).toBe(false);
+});

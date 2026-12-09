@@ -56,6 +56,7 @@ import {
   EVENT_CHANNEL,
   encodeHistoryPage,
   encodeSnapshotBodies,
+  unpackCompactSnapshot,
   expandGitServiceResult,
   serializeLegacySnapshot,
   desktopEventSchema,
@@ -2647,6 +2648,7 @@ export function startDesktop(
         if (
           result.kind === 'snapshot' ||
           result.kind === 'compactSnapshot' ||
+          result.kind === 'packedCompactSnapshot' ||
           result.kind === 'tagAliasSnapshot'
         ) {
           terminalRepository = result.snapshot.repository;
@@ -2672,7 +2674,11 @@ export function startDesktop(
         if (format === 'snapshot-bodies') return encodeSnapshotBodies(result);
         if (format === 'snapshot-transfer')
           return JSON.stringify(
-            result.kind === 'tagAliasSnapshot' ? expandGitServiceResult(result) : result,
+            result.kind === 'tagAliasSnapshot'
+              ? expandGitServiceResult(result)
+              : result.kind === 'packedCompactSnapshot'
+                ? unpackCompactSnapshot(result)
+                : result,
           );
         if (format === 'snapshot-json') return serializeLegacySnapshot(result);
         const expanded = expandGitServiceResult(result);

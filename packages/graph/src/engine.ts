@@ -7,7 +7,7 @@ export interface GraphDocument extends GraphCommit {
   author: { name: string; email: string };
   kind?: 'commit' | 'wip' | 'conflict' | 'worktree';
 }
-type SearchDocument = Pick<GraphDocument, 'oid' | 'summary' | 'body' | 'author'>;
+export type SearchDocument = Pick<GraphDocument, 'oid' | 'summary' | 'body' | 'author'>;
 function searchFields(c: SearchDocument) {
   return {
     oid: c.oid,
@@ -25,6 +25,16 @@ export type GraphRequest =
       pinnedOid?: string;
       offset: number;
       commits: GraphDocument[];
+      deferSearch?: false;
+    }
+  | {
+      id: number;
+      generation: string;
+      method: 'reset' | 'append';
+      pinnedOid?: string;
+      offset: number;
+      commits: GraphCommit[];
+      deferSearch: true;
     }
   | {
       id: number;
@@ -34,6 +44,23 @@ export type GraphRequest =
       offset: 0;
       commits: GraphDocument[];
       pinnedOid?: string;
+      deferSearch?: false;
+    }
+  | {
+      id: number;
+      generation: string;
+      baseGeneration: string;
+      method: 'refresh';
+      offset: 0;
+      commits: GraphCommit[];
+      pinnedOid?: string;
+      deferSearch: true;
+    }
+  | {
+      id: number;
+      generation: string;
+      method: 'indexDocuments';
+      documents: SearchDocument[];
     }
   | { id: number; generation: string; method: 'updateSearchDocument'; document: SearchDocument }
   | { id: number; generation: string; method: 'search'; query: string };
@@ -64,6 +91,14 @@ export class GraphEngine {
   private pending: SearchDocument[] = [];
   indexPending(limit = this.pending.length) {
     this.index.addAll(this.pending.splice(0, limit).map(searchFields));
+    return this.pending.length > 0;
+  }
+  queueSearchDocuments(generation: string, documents: readonly SearchDocument[]) {
+    if (generation !== this.generation) return false;
+    for (let i = 0; i < documents.length; i++) {
+      const doc = documents[i]!;
+      if (this.seen.has(doc.oid) && !this.index.has(doc.oid)) this.pending.push(doc);
+    }
     return this.pending.length > 0;
   }
   private createIndex() {
@@ -135,7 +170,7 @@ export class GraphEngine {
     this.checkpoint = state;
     this.checkpoints = checkpoints;
     this.index = this.createIndex();
-    this.pending = [...next];
+    this.pending = request.deferSearch ? [] : [...request.commits];
     this.seen = new Set(next.map((c) => c.oid));
     return {
       id: request.id,
@@ -149,7 +184,7 @@ export class GraphEngine {
       passages,
     };
   }
-  private validateIds(commits: GraphDocument[], append = false) {
+  private validateIds(commits: readonly GraphCommit[], append = false) {
     const ids = new Set<string>();
     for (const c of commits) {
       if (ids.has(c.oid) || (append && this.seen.has(c.oid)))
@@ -160,6 +195,15 @@ export class GraphEngine {
   handle(request: GraphRequest): GraphResponse {
     try {
       if (request.method === 'refresh') return this.refresh(request);
+      if (request.method === 'indexDocuments') {
+        this.queueSearchDocuments(request.generation, request.documents);
+        return {
+          id: request.id,
+          generation: this.generation,
+          kind: 'matches',
+          oids: [],
+        };
+      }
       if (request.method === 'reset') {
         if (request.offset !== 0) throw new Error('Reset must start at row zero');
         this.validateIds(request.commits);
@@ -206,7 +250,7 @@ export class GraphEngine {
       this.documents.push(
         ...request.commits.map(({ oid, parents, isStash }) => ({ oid, parents, isStash })),
       );
-      this.pending.push(...request.commits);
+      if (!request.deferSearch) this.pending.push(...request.commits);
       for (const c of request.commits) this.seen.add(c.oid);
       this.checkpoint = result.checkpoint;
       this.checkpoints.push(...result.checkpoints);

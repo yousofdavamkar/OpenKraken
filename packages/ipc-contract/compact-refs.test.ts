@@ -1,12 +1,17 @@
 import { expect, test } from 'vitest';
 import {
   encodeGitServiceResult,
+  encodePackedRefSlice,
+  encodePackedSnapshotRefs,
   encodeSnapshotBodies,
   decodeSnapshotBodies,
   expandGitServiceResult,
+  prepareSnapshotBodies,
   resultSchema,
   serializeLegacySnapshot,
   serviceResponseSchema,
+  unpackCompactSnapshot,
+  validatePackedCompactRefs,
   type Ref,
   type Snapshot,
 } from './src/index.js';
@@ -239,4 +244,154 @@ test('initial commit bodies stay ordered for both snapshot formats and incomplet
   ] as const) {
     expect(decodeSnapshotBodies(encodeSnapshotBodies(result))).toEqual(result);
   }
+});
+
+test.each([40, 64])(
+  'packed compact refs (%i-digit OIDs) validate strictly and expand with exact onRef targetOids',
+  (oidLen) => {
+    const t1 = '1'.repeat(oidLen);
+    const t2 = '2'.repeat(oidLen);
+    const peeled = '3'.repeat(oidLen);
+    const rich: Ref[] = [
+      {
+        name: 'refs/heads/main',
+        shortName: 'main',
+        kind: 'local',
+        target: t1,
+        objectType: 'commit',
+        peeledType: '',
+        isHead: true,
+      },
+      {
+        name: 'refs/tags/annotated-v1',
+        shortName: 'annotated-v1',
+        kind: 'tag',
+        target: t2,
+        objectType: 'tag',
+        peeled,
+        peeledType: 'commit',
+        isHead: false,
+      },
+      {
+        name: 'refs/stash',
+        shortName: 'refs/stash',
+        kind: 'stash',
+        target: t1,
+        objectType: 'commit',
+        peeledType: '',
+        isHead: false,
+      },
+    ];
+    const refs: Ref[] = [
+      rich[0]!,
+      {
+        name: 'refs/heads/feature/日本語',
+        shortName: 'feature/日本語',
+        kind: 'local',
+        target: t1,
+        objectType: 'commit',
+        peeledType: '',
+        isHead: false,
+      },
+      {
+        name: 'refs/remotes/origin/main',
+        shortName: 'origin/main',
+        kind: 'remote',
+        target: t1,
+        objectType: 'commit',
+        peeledType: '',
+        isHead: false,
+      },
+      rich[1]!,
+      rich[2]!,
+    ];
+    while (refs.length < 16000) {
+      const idx = refs.length;
+      const target = idx % 2 === 0 ? t1 : t2;
+      const shortName = 'release-' + idx;
+      refs.push({
+        name: 'refs/tags/' + shortName,
+        shortName,
+        kind: 'tag',
+        target,
+        objectType: 'commit',
+        peeledType: '',
+        isHead: false,
+      });
+    }
+    expect(encodePackedSnapshotRefs(refs.slice(0, 9999))).toBeUndefined();
+    const packed = encodePackedSnapshotRefs(refs);
+    expect(packed).toBeDefined();
+    expect(packed!.refCount).toBe(refs.length);
+    expect(packed!.richRefs).toStrictEqual(rich);
+    expect(
+      validatePackedCompactRefs(packed!.packedRefs, packed!.richRefs.length, packed!.refCount),
+    ).toBe(true);
+
+    // Slice encoding matches full encoding semantics.
+    const slice = encodePackedRefSlice(refs.slice(0, 10));
+    expect(slice.richRefs).toStrictEqual(rich);
+    expect(validatePackedCompactRefs(slice.packed, slice.richRefs.length, 10)).toBe(true);
+
+    const serviceResult = {
+      kind: 'packedCompactSnapshot' as const,
+      snapshot: {
+        cursor: id,
+        packedRefs: packed!.packedRefs,
+        richRefs: packed!.richRefs,
+        refCount: packed!.refCount,
+        commits: [],
+        hasMore: false,
+        elapsedMs: 1,
+        view: { hiddenRefs: [] },
+        status: { entries: [], ahead: 0, behind: 0 },
+        repository: snapshot([]).repository,
+      },
+    };
+    const unpacked = unpackCompactSnapshot(serviceResult);
+    expect(unpacked.kind).toBe('compactSnapshot');
+    expect(expandGitServiceResult(unpacked)).toStrictEqual({
+      kind: 'snapshot',
+      snapshot: snapshot(refs),
+    });
+
+    const bodies = encodeSnapshotBodies(serviceResult);
+    if (typeof bodies === 'string') throw new Error('Expected SnapshotBodies');
+    expect(bodies.compactRefs).toBe(packed!.packedRefs);
+    expect(bodies.refCount).toBe(refs.length);
+    const prepared = prepareSnapshotBodies(bodies);
+    if (prepared.kind !== 'snapshot') throw new Error('Expected prepared snapshot');
+    const observedTargets: string[] = [];
+    const frozenRich: string[] = [];
+    const expanded = prepared.expandRefs({
+      freezeRefsArray: true,
+      freezeRichRef: (ref) => {
+        frozenRich.push(ref.name);
+        Object.freeze(ref);
+      },
+      onRef: (_ref, targetOid) => {
+        observedTargets.push(targetOid);
+      },
+    });
+    expect(Object.isFrozen(expanded)).toBe(true);
+    expect(frozenRich).toEqual(rich.map((r) => r.name));
+    expect(expanded).toStrictEqual(refs);
+    expect(observedTargets).toEqual(refs.map((r) => r.peeled ?? r.target));
+  },
+);
+
+test('validatePackedCompactRefs rejects malformed OIDs, prefixes, counts, and missing targets', () => {
+  expect(validatePackedCompactRefs('', 0, 0)).toBe(false);
+  expect(validatePackedCompactRefs('', 1, 1)).toBe(true);
+  expect(validatePackedCompactRefs('', 0, 1)).toBe(false);
+  expect(validatePackedCompactRefs('', 2, 1)).toBe(false);
+  expect(validatePackedCompactRefs('refs/tags/orphan', 0, 1)).toBe(false);
+  expect(validatePackedCompactRefs(`${oid}:refs/unknown/x`, 0, 1)).toBe(false);
+  expect(validatePackedCompactRefs(`${oid}:refs/heads/`, 0, 1)).toBe(false);
+  expect(validatePackedCompactRefs(`${'z'.repeat(40)}:refs/tags/x`, 0, 1)).toBe(false);
+  expect(validatePackedCompactRefs(`${'a'.repeat(41)}:refs/tags/x`, 0, 1)).toBe(false);
+  expect(validatePackedCompactRefs(`${oid}:refs/tags/a\0refs/tags/b`, 0, 3)).toBe(false);
+  expect(validatePackedCompactRefs(`${oid}:refs/tags/a\0refs/tags/b`, 1, 2)).toBe(false);
+  expect(validatePackedCompactRefs(`${oid}:refs/tags/a\0refs/bad/b`, 0, 2)).toBe(false);
+  expect(validatePackedCompactRefs(`${oid}:refs/tags/a\0\0refs/tags/b`, 1, 3)).toBe(true);
 });

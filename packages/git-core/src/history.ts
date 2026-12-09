@@ -28,7 +28,23 @@ export function waitForHistoryCache<T>(read: Promise<T>, signal: AbortSignal) {
 export class HistoryCursor {
   readonly id = randomUUID();
   private roots: readonly string[];
+  private rawRoots?: Buffer;
+  private rawExtraRoot?: string;
   get starts() {
+    if (this.rawRoots !== undefined) {
+      const text = this.rawRoots.toString('latin1');
+      const seen = new Set<string>();
+      for (let pos = 0; pos < text.length;) {
+        const nl = text.indexOf('\n', pos);
+        if (nl < 0) break;
+        seen.add(text.slice(pos, nl));
+        pos = nl + 1;
+      }
+      if (this.rawExtraRoot) seen.add(this.rawExtraRoot);
+      this.roots = [...seen];
+      this.rawRoots = undefined;
+      this.rawExtraRoot = undefined;
+    }
     return this.roots;
   }
   private buffer: Commit[] = [];
@@ -63,9 +79,13 @@ export class HistoryCursor {
     readonly stashes: Commit[] = [],
     seed?: HistorySeed,
     prefetchUnreplaced?: number,
+    rawRoots?: Buffer,
+    rawExtraRoot?: string,
   ) {
     if (prefetchUnreplaced) this.demand = prefetchUnreplaced + 1;
-    this.roots = [...starts];
+    this.roots = rawRoots !== undefined ? [] : [...starts];
+    this.rawRoots = rawRoots;
+    this.rawExtraRoot = rawExtraRoot;
     if (seed) {
       this.cached = [...seed.commits];
       this.cachedMore = seed.hasMore;
@@ -102,6 +122,16 @@ export class HistoryCursor {
       if (base) byBase.set(base, [...(byBase.get(base) ?? []), stash]);
     }
     const { parser, formatArgs } = rawHistoryStream('walk', (commit) => {
+      if (!stashes.length && !this.cached.length) {
+        this.bufferedBytes += this.size(commit);
+        if (this.bufferedBytes > 64 * 1024 * 1024)
+          throw new GitError(
+            'OUTPUT_LIMIT',
+            'Buffered history exceeded 64 MiB; use a smaller page',
+          );
+        this.buffer.push(commit);
+        return;
+      }
       // If a branch reaches a stash object, its real DAG takes precedence over the overlay.
       if (stashIds.has(commit.oid)) emittedStashes.add(commit.oid);
       const overlay = (byBase.get(commit.oid) ?? []).filter((c) => !emittedStashes.has(c.oid));
@@ -124,45 +154,54 @@ export class HistoryCursor {
       this.buffer.push(...records);
       byBase.delete(commit.oid);
     });
-    this.completion = (
-      starts.length
-        ? runGit(
-            git,
-            [
-              'rev-list',
-              '--date-order',
-              '--parents',
-              '--no-abbrev-commit',
-              ...formatArgs,
-              '--stdin',
-            ],
-            {
-              cwd,
-              env: prefetchUnreplaced ? { GIT_NO_REPLACE_OBJECTS: '1' } : undefined,
-              stdin: starts.join('\n') + '\n',
-              signal: this.controller.signal,
-              timeoutMs: 0,
-              stdoutPages: { offset: () => this.offset, maxBytes: 1024 * 1024 * 1024 },
-              onStdout: async (chunk) => {
-                await cacheReady;
-                if (this.controller.signal.aborted) return;
-                parser.push(chunk);
-                this.changed?.();
-                // Replaying cached records checks their topology without growing the buffer.
-                if (
-                  validated >= this.cached.length &&
-                  this.buffer.length >= this.demand &&
-                  !this.controller.signal.aborted
-                )
-                  await new Promise<void>((resolve) => {
-                    this.resume = resolve;
-                  });
-              },
-            },
-          )
-        : Promise.resolve()
-    )
+    const startWalk = async () => {
+      if (this.controller.signal.aborted) return;
+      await runGit(
+        git,
+        ['rev-list', '--date-order', '--parents', '--no-abbrev-commit', ...formatArgs, '--stdin'],
+        {
+          cwd,
+          env: prefetchUnreplaced ? { GIT_NO_REPLACE_OBJECTS: '1' } : undefined,
+          stdin:
+            rawRoots !== undefined
+              ? rawExtraRoot
+                ? [rawRoots, rawExtraRoot + '\n']
+                : rawRoots
+              : starts.join('\n') + '\n',
+          signal: this.controller.signal,
+          timeoutMs: 0,
+          stdoutPages: { offset: () => this.offset, maxBytes: 1024 * 1024 * 1024 },
+          onStdout: (chunk) => {
+            const consumeChunk = () => {
+              if (this.controller.signal.aborted) return;
+              parser.push(chunk);
+              this.changed?.();
+              // Replaying cached records checks their topology without growing the buffer.
+              if (
+                validated >= this.cached.length &&
+                this.buffer.length >= this.demand &&
+                !this.controller.signal.aborted
+              )
+                return new Promise<void>((resolve) => {
+                  this.resume = resolve;
+                });
+            };
+            if (cacheReady) return cacheReady.then(consumeChunk);
+            return consumeChunk();
+          },
+        },
+      );
+    };
+    const hasRoots =
+      starts.length > 0 || (rawRoots !== undefined && (rawRoots.length > 0 || !!rawExtraRoot));
+    const walk = hasRoots
+      ? seed && seed.commits.length > 0
+        ? new Promise<void>((resolve) => setImmediate(resolve)).then(startWalk)
+        : startWalk()
+      : Promise.resolve();
+    this.completion = walk
       .then(() => {
+        if (this.controller.signal.aborted) return;
         parser.finish();
         if (validated < this.cached.length)
           throw staleCache('History cache is longer than Git history; refresh to restart');
@@ -177,6 +216,50 @@ export class HistoryCursor {
   }
   /** Git peels annotated tips before walking. Confirm the same ordered commits before adoption. */
   confirmRoots(ordered: readonly string[], refs: readonly Ref[]) {
+    if (this.rawRoots !== undefined) {
+      let peeled: Map<string, string> | undefined;
+      for (let i = 0; i < refs.length; i++) {
+        const ref = refs[i]!;
+        if (ref.objectType === 'tag' && ref.peeledType === 'commit' && ref.peeled) {
+          peeled ??= new Map();
+          peeled.set(ref.target, ref.peeled);
+        }
+      }
+      const text = this.rawRoots.toString('latin1');
+      let idx = 0;
+      let misses = 0;
+      let seen: Set<string> | undefined;
+      const checkRoot = (root: string) => {
+        const commit = peeled ? (peeled.get(root) ?? root) : root;
+        if (idx < ordered.length && commit === ordered[idx]) {
+          idx++;
+          seen?.add(commit);
+          return true;
+        }
+        if (seen) return seen.has(commit);
+        if (++misses <= 8) {
+          for (let k = 0; k < idx; k++) {
+            if (ordered[k] === commit) return true;
+          }
+          return false;
+        }
+        seen = new Set<string>();
+        for (let k = 0; k < idx; k++) seen.add(ordered[k]!);
+        return seen.has(commit);
+      };
+      for (let pos = 0; pos < text.length;) {
+        const nl = text.indexOf('\n', pos);
+        if (nl < 0) return false;
+        if (!checkRoot(text.slice(pos, nl))) return false;
+        pos = nl + 1;
+      }
+      if (this.rawExtraRoot && !checkRoot(this.rawExtraRoot)) return false;
+      if (idx !== ordered.length) return false;
+      this.roots = [...ordered];
+      this.rawRoots = undefined;
+      this.rawExtraRoot = undefined;
+      return true;
+    }
     if (this.roots.length < ordered.length) return false;
     if (
       this.roots.length === ordered.length &&

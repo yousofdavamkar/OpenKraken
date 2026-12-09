@@ -13,7 +13,8 @@ function loadFocus() {
   }
 }
 export function RepositorySync() {
-  const { snapshot, watcherMode } = useRepository();
+  const snapshot = useRepository((s) => s.snapshot);
+  const watcherMode = useRepository((s) => s.watcherMode);
   const [focusRefresh, setFocusRefresh] = useState(loadFocus);
   const repoId = snapshot?.repository.id;
   const shouldRefreshOnFocus = useEffectEvent(

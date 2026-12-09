@@ -2,9 +2,11 @@ import { expect, test } from 'vitest';
 import { SnapshotTransfer } from './src/snapshot-transfer.js';
 import {
   encodeAliasedTagRefs,
+  encodePackedSnapshotRefs,
   decodeSnapshotBodies,
   encodeSnapshotBodies,
   expandGitServiceResult,
+  prepareSnapshotBodies,
   serializeLegacySnapshot,
   requestSchema,
   serviceRequestSchema,
@@ -173,4 +175,65 @@ test('only main can add the transfer identity to an open request', () => {
     serviceRequestSchema.safeParse({ id, method: 'open', transferId: 'bad', path: '/repo' })
       .success,
   ).toBe(false);
+});
+
+test('packedRefs staged transfer validates strictly, strips unknown richRef fields, and round-trips', () => {
+  const source: Ref[] = Array.from({ length: 16000 }, (_, i) => ({
+    name: i === 0 ? 'refs/heads/main' : `refs/tags/t-${String(i).padStart(5, '0')}`,
+    shortName: i === 0 ? 'main' : `t-${String(i).padStart(5, '0')}`,
+    kind: i === 0 ? 'local' : 'tag',
+    target: (i % 16).toString(16).repeat(40),
+    objectType: 'commit',
+    peeledType: '',
+    isHead: i === 0,
+  }));
+  source[5] = { ...tag, kind: 'tag', name: 'refs/tags/annotated-5', shortName: 'annotated-5' };
+  const packed = encodePackedSnapshotRefs(source)!;
+  const part = {
+    id,
+    transferId,
+    snapshotPart: 'packedRefs' as const,
+    packedRefs: packed.packedRefs,
+    richRefs: packed.richRefs.map((r) => Object.assign({}, r, { extra: 'strip' })),
+    refCount: packed.refCount,
+  };
+  const complete = { ...last, refCount: source.length };
+  const transfer = new SnapshotTransfer(id, transferId);
+  expect(transfer.receive({ ...part, transferId: other })).toBeUndefined();
+  expect(transfer.receive(part)).toBeUndefined();
+  const result = transfer.receive(complete);
+  expect(result?.kind).toBe('packedCompactSnapshot');
+  if (result?.kind !== 'packedCompactSnapshot') throw new Error('Expected packedCompactSnapshot');
+  expect(result.snapshot.richRefs.every((r) => !('extra' in r))).toBe(true);
+  expect(expandGitServiceResult(result)).toMatchObject({
+    kind: 'snapshot',
+    snapshot: { refs: source },
+  });
+  expect(expandGitServiceResult(JSON.parse(serializeLegacySnapshot(result)))).toMatchObject({
+    kind: 'snapshot',
+    snapshot: { refs: source },
+  });
+  const bodies = encodeSnapshotBodies(result);
+  const prepared = prepareSnapshotBodies(bodies);
+  if (prepared.kind !== 'snapshot') throw new Error('Expected prepared snapshot');
+  expect(prepared.expandRefs()).toStrictEqual(source);
+
+  // Rejects refCount mismatch, malformed packedRefs, extra top-level keys, or duplicate parts.
+  for (const bad of [
+    [part, { ...complete, refCount: source.length - 1 }],
+    [
+      { ...part, packedRefs: 'refs/tags/no-target', refCount: 1, richRefs: [] },
+      { ...complete, refCount: 1 },
+    ],
+    [{ ...part, extraField: true }, complete],
+    [part, part, complete],
+    [first, part, complete],
+  ]) {
+    const receiver = new SnapshotTransfer(id, transferId);
+    for (const msg of bad.slice(0, -1)) expect(receiver.receive(msg)).toBeUndefined();
+    expect(receiver.receive(bad.at(-1)!)).toMatchObject({
+      kind: 'error',
+      code: 'INVALID_SNAPSHOT',
+    });
+  }
 });

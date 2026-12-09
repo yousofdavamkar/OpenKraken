@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogFocusRestore } from './dialog-focus.js';
 import { create } from 'zustand';
 import {
@@ -46,8 +46,14 @@ export function ConflictPredictionControl({ repoId }: { repoId: string }) {
   );
   const [targetRef, setTargetRef] = useState(initial.targetRef);
 
-  const upstreamTarget = resolvePredictionTarget(snapshot, workingState, '');
-  const targets = listComparisonTargets(snapshot);
+  const upstreamTarget = useMemo(
+    () => (intervalSeconds > 0 ? resolvePredictionTarget(snapshot, workingState, '') : undefined),
+    [intervalSeconds, snapshot, workingState],
+  );
+  const targets = useMemo(
+    () => (intervalSeconds > 0 ? listComparisonTargets(snapshot) : []),
+    [intervalSeconds, snapshot],
+  );
 
   useEffect(() => {
     if (!intervalSeconds) {

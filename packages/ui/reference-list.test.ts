@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest';
 import type { Ref } from '@openkraken/ipc-contract';
-import { blockLength, blockStart, groupReferences } from './src/reference-list.js';
+import {
+  blockLength,
+  blockStart,
+  createReferenceGroupCollector,
+  groupReferences,
+} from './src/reference-list.js';
 
 const prefixes = {
   local: 'heads/',
@@ -82,4 +87,41 @@ test('a collapsed section keeps one heading block and leaves list positions to e
   expect(list.focusedBlock(tags[3]!.name)).toBe(-1);
   expect(list.focusedBlock(remote.name)).toBe(1);
   expect(groupReferences(refs, 'absent', new Set(['tag'])).blocks).toBe(0);
+});
+
+test('createReferenceGroupCollector matches groupReferences and populates the frozen default cache', () => {
+  const local = [reference('local', 'a'), reference('local', 'b')];
+  const remote = [reference('remote', 'origin/a'), reference('remote', 'origin/b')];
+  const tags = Array.from({ length: 11 }, (_, i) => reference('tag', 'v' + i));
+  const stash = reference('stash', 'stash');
+  const other = [reference('other', 'n1'), reference('other', 'n2')];
+  const refs = Object.freeze([
+    other[0]!,
+    tags[0]!,
+    local[0]!,
+    ...tags.slice(1, 5),
+    remote[0]!,
+    stash,
+    local[1]!,
+    remote[1]!,
+    ...tags.slice(5),
+    other[1]!,
+  ]);
+  const collector = createReferenceGroupCollector();
+  for (const ref of refs) collector.add(ref);
+  const collected = collector.commit(refs);
+
+  // Calling groupReferences with empty query & collapsed hits the committed cache.
+  expect(groupReferences(refs, '')).toBe(collected);
+
+  const baseline = groupReferences([...refs], '');
+  expect(collected.count).toBe(baseline.count);
+  expect(collected.listed).toBe(baseline.listed);
+  expect(collected.blocks).toBe(baseline.blocks);
+  for (let i = 0; i < baseline.blocks; i++) {
+    expect(collected.section(i)).toEqual(baseline.section(i));
+  }
+  for (const ref of refs) {
+    expect(collected.focusedBlock(ref.name)).toBe(baseline.focusedBlock(ref.name));
+  }
 });

@@ -33,7 +33,9 @@ const warnings: Record<NonNullable<RepositoryTabsState['warning']>, string> = {
  * repository by id only, so the renderer never supplies a path.
  */
 export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () => void }) {
-  const { snapshot, switchTab, evictTab } = useRepository();
+  const snapshot = useRepository((s) => s.snapshot);
+  const switchTab = useRepository((s) => s.switchTab);
+  const evictTab = useRepository((s) => s.evictTab);
   const [tabs, setTabs] = useState<RepositoryTab[]>([]);
   const [warning, setWarning] = useState<RepositoryTabsState['warning']>(null);
   // Tabs closed in this session, most recent last, for Reopen closed tab.
@@ -86,7 +88,7 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || tabs.length <= 1) return;
     document
       .querySelector(`.repo-tab-select[aria-current="page"]`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

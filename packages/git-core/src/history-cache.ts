@@ -3,19 +3,106 @@ import { constants, type BigIntStats } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
-import { z } from 'zod';
-import { commitSchema, type Commit, type Ref } from '@openkraken/ipc-contract';
+import type { Commit, Ref } from '@openkraken/ipc-contract';
 import { waitForHistoryCache, type HistorySeed } from './history.js';
 const tailNames = ['tail-0.json', 'tail-1.json', 'tail-2.json'];
 const prefixName = 'prefix.json';
 const cacheNames = [prefixName, ...tailNames];
-const pageSchema = z.object({
-  key: z.string(),
-  offset: z.number().int().nonnegative(),
-  commits: z.array(z.unknown()).max(17000),
-  hasMore: z.boolean(),
-  digest: z.string(),
-});
+function isValidCachedOid(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const len = value.length;
+  if (len !== 40 && len !== 64) return false;
+  for (let i = 0; i < len; i++) {
+    const c = value.charCodeAt(i);
+    if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false;
+  }
+  return true;
+}
+function countKeys(obj: Record<string, unknown>) {
+  let count = 0;
+  for (const _ in obj) count++;
+  return count;
+}
+function parseCachedSignature(
+  raw: unknown,
+): { value: Commit['author']; exact: boolean } | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const sig = raw as Record<string, unknown>;
+  if (
+    typeof sig.name !== 'string' ||
+    typeof sig.email !== 'string' ||
+    typeof sig.time !== 'number' ||
+    !Number.isSafeInteger(sig.time) ||
+    typeof sig.tzOffsetMin !== 'number' ||
+    !Number.isSafeInteger(sig.tzOffsetMin)
+  )
+    return;
+  const exact = Object.getPrototypeOf(sig) === Object.prototype && countKeys(sig) === 4;
+  return {
+    value: exact
+      ? (sig as Commit['author'])
+      : { name: sig.name, email: sig.email, time: sig.time, tzOffsetMin: sig.tzOffsetMin },
+    exact,
+  };
+}
+function parseCachedCommit(raw: unknown): { value: Commit; exact: boolean } | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const rec = raw as Record<string, unknown>;
+  if (
+    !isValidCachedOid(rec.oid) ||
+    !Array.isArray(rec.parents) ||
+    typeof rec.summary !== 'string' ||
+    typeof rec.body !== 'string' ||
+    typeof rec.isStash !== 'boolean'
+  )
+    return;
+  const rawParents = rec.parents;
+  for (let i = 0; i < rawParents.length; i++) {
+    if (!isValidCachedOid(rawParents[i])) return;
+  }
+  const author = parseCachedSignature(rec.author);
+  const committer = parseCachedSignature(rec.committer);
+  if (!author || !committer) return;
+  const exact =
+    author.exact &&
+    committer.exact &&
+    Object.getPrototypeOf(rec) === Object.prototype &&
+    countKeys(rec) === 7;
+  return {
+    value: exact
+      ? (rec as Commit)
+      : {
+          oid: rec.oid,
+          parents: rawParents.slice() as string[],
+          author: author.value,
+          committer: committer.value,
+          summary: rec.summary,
+          body: rec.body,
+          isStash: rec.isStash,
+        },
+    exact,
+  };
+}
+function rawCanonicalCommitsSlice(
+  raw: Buffer,
+  content: string,
+  page: { key: string; offset: number; hasMore: boolean; digest: string },
+) {
+  const prefix = `{"key":${JSON.stringify(page.key)},"offset":${page.offset},"commits":[`;
+  const suffix = `],"hasMore":${page.hasMore},"digest":${JSON.stringify(page.digest)}}`;
+  if (
+    content.length >= prefix.length + suffix.length &&
+    content.startsWith(prefix) &&
+    content.endsWith(suffix)
+  ) {
+    const prefixBytes = Buffer.byteLength(prefix);
+    const suffixBytes = Buffer.byteLength(suffix);
+    if (raw.length >= prefixBytes + suffixBytes) {
+      // Include the surrounding '[' and ']' bytes so SHA-256 hashes one contiguous Buffer slice.
+      return raw.subarray(prefixBytes - 1, raw.length - suffixBytes + 1);
+    }
+  }
+}
 function fileStamp(file: BigIntStats) {
   return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/');
 }
@@ -116,7 +203,7 @@ export class HistoryCache {
   ) {
     try {
       const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
-      let stamp: string, content: string;
+      let stamp: string, raw: Buffer;
       try {
         if (signal?.aborted) return;
         const metadata = await file.stat({ bigint: true });
@@ -132,27 +219,74 @@ export class HistoryCache {
           if (stored && stored[1] !== key) return;
         }
         stamp = fileStamp(metadata);
-        content = await file.readFile({ encoding: 'utf8', signal });
+        raw = await file.readFile({ signal });
       } finally {
         await file.close();
       }
-      const result = pageSchema.safeParse(JSON.parse(content));
-      if (!result.success || (key !== undefined && result.data.key !== key)) return;
-      const page = result.data,
-        commits: Commit[] = [];
+      const content = raw.toString('utf8');
+      const parsedJson: unknown = JSON.parse(content);
+      if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) return;
+      const candidate = parsedJson as Record<string, unknown>;
+      if (
+        typeof candidate.key !== 'string' ||
+        typeof candidate.offset !== 'number' ||
+        !Number.isSafeInteger(candidate.offset) ||
+        candidate.offset < 0 ||
+        !Array.isArray(candidate.commits) ||
+        candidate.commits.length > 17000 ||
+        typeof candidate.hasMore !== 'boolean' ||
+        typeof candidate.digest !== 'string'
+      )
+        return;
+      const page = {
+        key: candidate.key,
+        offset: candidate.offset,
+        commits: candidate.commits,
+        hasMore: candidate.hasMore,
+        digest: candidate.digest,
+      };
+      if (key !== undefined && page.key !== key) return;
+      const rawCommits = rawCanonicalCommitsSlice(raw, content, page);
+      if (rawCommits !== undefined) {
+        const rawDigest = createHash('sha256')
+          .update(JSON.stringify({ offset: page.offset, hasMore: page.hasMore }))
+          .update(rawCommits)
+          .digest('hex');
+        if (rawDigest === page.digest) {
+          const commits = new Array<Commit>(page.commits.length);
+          let allExact = true;
+          for (let j = 0; j < page.commits.length; j++) {
+            const parsed = parseCachedCommit(page.commits[j]);
+            if (!parsed) return;
+            if (!parsed.exact) {
+              allExact = false;
+              break;
+            }
+            commits[j] = parsed.value;
+          }
+          if (allExact) return { ...page, commits, stamp, path };
+        }
+      }
+      const commits: Commit[] = [];
       const hash = createHash('sha256')
         .update(JSON.stringify({ offset: page.offset, hasMore: page.hasMore }))
         .update('[');
       // Do not let validation of later disk pages monopolize the service while
       // the UI is requesting a prefix that has already been decoded.
-      for (let i = 0; i < page.commits.length; i += 100) {
+      const batchSize = page.offset === 0 ? 500 : 250;
+      for (let i = 0; i < page.commits.length; i += batchSize) {
         if (signal?.aborted) return;
-        const batch = z.array(commitSchema).safeParse(page.commits.slice(i, i + 100));
-        if (!batch.success) return;
+        const end = Math.min(i + batchSize, page.commits.length);
+        const validated = new Array<Commit>(end - i);
+        for (let j = i; j < end; j++) {
+          const parsed = parseCachedCommit(page.commits[j]);
+          if (!parsed) return;
+          validated[j - i] = parsed.value;
+        }
         if (i) hash.update(',');
-        hash.update(JSON.stringify(batch.data).slice(1, -1));
-        commits.push(...batch.data);
-        await yieldTurn();
+        hash.update(JSON.stringify(validated).slice(1, -1));
+        for (let j = 0; j < validated.length; j++) commits.push(validated[j]!);
+        if (end < page.commits.length) await yieldTurn();
       }
       if (hash.update(']').digest('hex') === page.digest) return { ...page, commits, stamp, path };
     } catch {

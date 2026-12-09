@@ -2,16 +2,20 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
 )
 
 // A non-*os.File writer makes exec.Wait retain ownership while descendants still
-// hold stdout/stderr. It streams bytes without collecting command output.
+// hold stdout/stderr. ReadFrom lets Linux splice pipe-to-pipe without userspace copies.
 type supervisedOutput struct{ file *os.File }
 
 func (output supervisedOutput) Write(data []byte) (int, error) { return output.file.Write(data) }
+func (output supervisedOutput) ReadFrom(r io.Reader) (int64, error) {
+	return output.file.ReadFrom(r)
+}
 
 func runSupervised(args []string) int {
 	if len(args) < 2 {
