@@ -324,6 +324,14 @@ function callService(request: ServiceRequest, signal?: AbortSignal): Promise<Ser
                 'startOperation',
                 'interactiveRebase',
                 'reset',
+                'updateSubmodules',
+                'syncSubmodules',
+                'addSubmodule',
+                'removeSubmodule',
+                'lfsPull',
+                'lfsLocks',
+                'lfsLock',
+                'lfsUnlock',
               ].includes(request.method)
             ? 210000
             : request.method === 'commit' || request.method === 'reference'

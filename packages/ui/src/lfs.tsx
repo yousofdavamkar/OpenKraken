@@ -1,8 +1,24 @@
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useEffect, useRef, useState } from 'react';
-import type { LfsState, LfsPullPreview, LfsLocks, LfsSetupPreview } from '@openkraken/ipc-contract';
+import type {
+  LfsLockPreview,
+  LfsLocks,
+  LfsPullPreview,
+  LfsSetupPreview,
+  LfsState,
+  LfsTransport,
+  LfsUnlockPreview,
+} from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
 import { useRepository, waitForBackground } from './store.js';
+
+const transportLabels: Record<LfsTransport, string> = {
+  https: 'HTTPS',
+  http: 'HTTP',
+  ssh: 'SSH',
+  file: 'Local file (file://)',
+  custom: 'Custom transfer agent',
+};
 
 function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -11,12 +27,26 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   const requestId = useRef<string | undefined>(undefined);
   const reviewed = useRef(false);
   const [review, setReview] = useState<LfsPullPreview>();
+  const [allowLocal, setAllowLocal] = useState(false);
   const [setupReview, setSetupReview] = useState<LfsSetupPreview>();
   const [skipSmudge, setSkipSmudge] = useState(false);
   const [settingUp, setSettingUp] = useState(false);
   const setupButton = useRef<HTMLButtonElement>(null);
   const cancelSetup = useRef<HTMLButtonElement>(null);
   const setupReviewed = useRef(false);
+  const [lockPathInput, setLockPathInput] = useState('');
+  const [lockReview, setLockReview] = useState<LfsLockPreview>();
+  const [locking, setLocking] = useState(false);
+  const cancelLockReview = useRef<HTMLButtonElement>(null);
+  const lockTriggerFocus = useRef<HTMLButtonElement | null>(null);
+  const lockReviewed = useRef(false);
+  const [unlockReview, setUnlockReview] = useState<LfsUnlockPreview>();
+  const [forceUnlock, setForceUnlock] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const cancelUnlockReview = useRef<HTMLButtonElement>(null);
+  const unlockTriggerFocus = useRef<HTMLButtonElement | null>(null);
+  const unlockReviewed = useRef(false);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const refreshFocus = useRef<HTMLButtonElement | null>(null);
   const [remotes, setRemotes] = useState<string[]>([]);
   const [remote, setRemote] = useState('');
@@ -29,6 +59,7 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [visible, setVisible] = useState(200);
+  const anyReview = !!review || !!setupReview || !!lockReview || !!unlockReview;
   const owners = new Map<string, string[]>();
   for (const lock of serverLocks?.locks ?? state?.locks ?? []) {
     const existing = owners.get(lock.path);
@@ -53,6 +84,26 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
     else setupButton.current?.focus();
   }, [setupReview, pending]);
   useEffect(() => {
+    if (pending || !lockReviewed.current) return;
+    if (lockReview) cancelLockReview.current?.focus();
+    else {
+      lockReviewed.current = false;
+      if (lockTriggerFocus.current?.isConnected) lockTriggerFocus.current.focus();
+      else refreshButton.current?.focus();
+      lockTriggerFocus.current = null;
+    }
+  }, [lockReview, pending]);
+  useEffect(() => {
+    if (pending || !unlockReviewed.current) return;
+    if (unlockReview) cancelUnlockReview.current?.focus();
+    else {
+      unlockReviewed.current = false;
+      if (unlockTriggerFocus.current?.isConnected) unlockTriggerFocus.current.focus();
+      else refreshButton.current?.focus();
+      unlockTriggerFocus.current = null;
+    }
+  }, [unlockReview, pending]);
+  useEffect(() => {
     if (!pending && refreshFocus.current) {
       refreshFocus.current.focus();
       refreshFocus.current = null;
@@ -61,9 +112,13 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   const load = async () => {
     setupReviewed.current = false;
     reviewed.current = false;
+    lockReviewed.current = false;
+    unlockReviewed.current = false;
     setServerLocks(undefined);
     setReview(undefined);
     setSetupReview(undefined);
+    setLockReview(undefined);
+    setUnlockReview(undefined);
     setNotice('');
     setPending(true);
     setError('');
@@ -104,10 +159,13 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   }, []);
   const prepare = async () => {
     setupReviewed.current = false;
+    lockReviewed.current = false;
+    unlockReviewed.current = false;
     setPending(true);
     setError('');
     setNotice('');
     setReview(undefined);
+    setAllowLocal(false);
     reviewed.current = true;
     try {
       const result = await window.openkraken.request({
@@ -131,6 +189,8 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
     setSetupReview(undefined);
     setupReviewed.current = true;
     reviewed.current = false;
+    lockReviewed.current = false;
+    unlockReviewed.current = false;
     try {
       const result = await window.openkraken.request({
         id: crypto.randomUUID(),
@@ -143,6 +203,151 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
+      setPending(false);
+    }
+  };
+  const prepareLock = async (filePath: string) => {
+    setupReviewed.current = false;
+    reviewed.current = false;
+    unlockReviewed.current = false;
+    lockReviewed.current = true;
+    setPending(true);
+    setError('');
+    setNotice('');
+    setLockReview(undefined);
+    try {
+      const result = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'lfsLockPreview',
+        repoId,
+        remote,
+        path: filePath,
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+      if (result.kind === 'lfsLockPreview') setLockReview(result.preview);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(false);
+    }
+  };
+  const confirmLock = async () => {
+    if (!lockReview) return;
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      if (useRepository.getState().syncing) await waitForBackground();
+      if (useRepository.getState().snapshot?.repository.id !== repoId) return;
+      if (useRepository.getState().busy)
+        throw new Error('Wait for the current operation to finish');
+      const id = crypto.randomUUID();
+      requestId.current = id;
+      useRepository.setState({ busy: id });
+      setLocking(true);
+      const result = await window.openkraken.request({
+        id,
+        method: 'lfsLock',
+        repoId,
+        token: lockReview.token,
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+      if (result.kind === 'cancelled') throw new Error('LFS lock acquisition cancelled.');
+      if (result.kind === 'lfsLockResult') {
+        setState(result.result.state);
+        if (result.result.serverLocks) setServerLocks(result.result.serverLocks);
+        else setServerLocks(undefined);
+        setLockPathInput('');
+        setNotice(
+          result.result.refreshWarning
+            ? `Locked ${result.result.lock.path}. ${result.result.refreshWarning}`
+            : `Locked ${result.result.lock.path}.`,
+        );
+      }
+    } catch (error) {
+      setError(
+        `${error instanceof Error ? error.message : String(error)} Refresh server locks before retrying.`,
+      );
+    } finally {
+      const id = requestId.current;
+      requestId.current = undefined;
+      setLocking(false);
+      setLockReview(undefined);
+      if (id && useRepository.getState().busy === id) useRepository.setState({ busy: undefined });
+      setPending(false);
+    }
+  };
+  const prepareUnlock = async (target: { path?: string; lockId?: string }) => {
+    setupReviewed.current = false;
+    reviewed.current = false;
+    lockReviewed.current = false;
+    unlockReviewed.current = true;
+    setPending(true);
+    setError('');
+    setNotice('');
+    setUnlockReview(undefined);
+    setForceUnlock(false);
+    try {
+      const result = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'lfsUnlockPreview',
+        repoId,
+        remote,
+        ...(target.path ? { path: target.path } : {}),
+        ...(target.lockId ? { lockId: target.lockId } : {}),
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+      if (result.kind === 'lfsUnlockPreview') setUnlockReview(result.preview);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(false);
+    }
+  };
+  const confirmUnlock = async () => {
+    if (!unlockReview) return;
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      if (useRepository.getState().syncing) await waitForBackground();
+      if (useRepository.getState().snapshot?.repository.id !== repoId) return;
+      if (useRepository.getState().busy)
+        throw new Error('Wait for the current operation to finish');
+      const id = crypto.randomUUID();
+      requestId.current = id;
+      useRepository.setState({ busy: id });
+      setUnlocking(true);
+      const result = await window.openkraken.request({
+        id,
+        method: 'lfsUnlock',
+        repoId,
+        token: unlockReview.token,
+        force: forceUnlock,
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+      if (result.kind === 'cancelled') throw new Error('LFS unlock cancelled.');
+      if (result.kind === 'lfsUnlockResult') {
+        setState(result.result.state);
+        if (result.result.serverLocks) setServerLocks(result.result.serverLocks);
+        else setServerLocks(undefined);
+        const label = unlockReview.path ?? unlockReview.lockId ?? 'file';
+        setNotice(
+          result.result.refreshWarning
+            ? `Unlocked ${label}. ${result.result.refreshWarning}`
+            : `Unlocked ${label}.`,
+        );
+      }
+    } catch (error) {
+      setError(
+        `${error instanceof Error ? error.message : String(error)} Refresh server locks before retrying.`,
+      );
+    } finally {
+      const id = requestId.current;
+      requestId.current = undefined;
+      setUnlocking(false);
+      setUnlockReview(undefined);
+      if (id && useRepository.getState().busy === id) useRepository.setState({ busy: undefined });
       setPending(false);
     }
   };
@@ -207,6 +412,7 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
         method: 'lfsPull',
         repoId,
         token: review.token,
+        ...(review.requiresLocalOptIn ? { allowLocal } : {}),
       });
       if (result.kind === 'error') throw new Error(result.message);
       if (result.kind === 'cancelled') throw new Error('LFS download cancelled.');
@@ -231,6 +437,8 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   };
   const refreshLocks = async () => {
     setupReviewed.current = false;
+    lockReviewed.current = false;
+    unlockReviewed.current = false;
     setPending(true);
     setCheckingLocks(true);
     setServerLocks(undefined);
@@ -275,7 +483,9 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
       onCancel={(event) => {
         event.preventDefault();
         if (!pending) {
-          if (setupReview) setSetupReview(undefined);
+          if (unlockReview) setUnlockReview(undefined);
+          else if (lockReview) setLockReview(undefined);
+          else if (setupReview) setSetupReview(undefined);
           else if (review) setReview(undefined);
           else close();
         }
@@ -288,14 +498,124 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
       </p>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {pending && !downloading && !checkingLocks && !settingUp && !notice && !error && (
-        <p role="status">Inspecting LFS state…</p>
-      )}
+      {pending &&
+        !downloading &&
+        !checkingLocks &&
+        !settingUp &&
+        !locking &&
+        !unlocking &&
+        !notice &&
+        !error && <p role="status">Inspecting LFS state…</p>}
       {settingUp && (
         <div>
           <p role="status">Setting up LFS…</p>
           <button onClick={() => void useRepository.getState().cancel()}>Cancel setup</button>
         </div>
+      )}
+      {locking && (
+        <div>
+          <p role="status">Acquiring LFS lock…</p>
+          <button
+            onClick={() => {
+              if (requestId.current) void window.openkraken.cancel(requestId.current);
+            }}
+          >
+            Cancel lock
+          </button>
+        </div>
+      )}
+      {lockReview && (
+        <fieldset disabled={pending}>
+          <legend>Review LFS lock</legend>
+          <p>File: {lockReview.path}</p>
+          <p>Remote: {lockReview.remote}</p>
+          <p className="lfs-endpoint">Endpoint: {lockReview.endpoint}</p>
+          <p>
+            Transport: {transportLabels[lockReview.transport]}
+            {lockReview.customTransfers.length ? ` (${lockReview.customTransfers.join(', ')})` : ''}
+          </p>
+          {!lockReview.trackedByLfs && (
+            <p>This tracked file does not currently have a Git LFS filter attribute.</p>
+          )}
+          {lockReview.existingLock && (
+            <p>
+              Cached lock already reported for this path (
+              {lockReview.existingLock.owner ?? 'Unknown owner'}). The server will validate lock
+              ownership.
+            </p>
+          )}
+          <p>
+            Acquire a server lock for this tracked file so other contributors are warned before
+            pushing updates.
+          </p>
+          <div className="dialog-actions">
+            <button onClick={() => void confirmLock()}>Acquire lock</button>
+            <button ref={cancelLockReview} onClick={() => setLockReview(undefined)}>
+              Cancel lock review
+            </button>
+          </div>
+        </fieldset>
+      )}
+      {unlocking && (
+        <div>
+          <p role="status">Releasing LFS lock…</p>
+          <button
+            onClick={() => {
+              if (requestId.current) void window.openkraken.cancel(requestId.current);
+            }}
+          >
+            Cancel unlock
+          </button>
+        </div>
+      )}
+      {unlockReview && (
+        <fieldset disabled={pending}>
+          <legend>Review LFS unlock</legend>
+          {unlockReview.path && <p>File: {unlockReview.path}</p>}
+          {unlockReview.lockId && (
+            <p>
+              Lock ID: <code>{unlockReview.lockId}</code>
+            </p>
+          )}
+          {unlockReview.owner && <p>Reported owner: {unlockReview.owner}</p>}
+          <p>Remote: {unlockReview.remote}</p>
+          <p className="lfs-endpoint">Endpoint: {unlockReview.endpoint}</p>
+          <p>
+            Transport: {transportLabels[unlockReview.transport]}
+            {unlockReview.customTransfers.length
+              ? ` (${unlockReview.customTransfers.join(', ')})`
+              : ''}
+          </p>
+          {unlockReview.warnings.map((warning, index) => (
+            <p key={index} role="alert">
+              {warning}
+            </p>
+          ))}
+          <label>
+            <input
+              type="checkbox"
+              checked={forceUnlock}
+              onChange={(event) => setForceUnlock(event.target.checked)}
+            />{' '}
+            Force unlock (--force)
+          </label>
+          <p>
+            {unlockReview.forceRecommended
+              ? 'Warning: force unlock overrides local modification or server ownership checks and can cause conflicting edits.'
+              : 'Enable only to override local modification or another owner’s lock.'}
+          </p>
+          <div className="dialog-actions">
+            <button
+              className={forceUnlock ? 'danger' : undefined}
+              onClick={() => void confirmUnlock()}
+            >
+              Release lock
+            </button>
+            <button ref={cancelUnlockReview} onClick={() => setUnlockReview(undefined)}>
+              Cancel unlock review
+            </button>
+          </div>
+        </fieldset>
       )}
       {setupReview && (
         <fieldset disabled={pending}>
@@ -365,6 +685,16 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
           <p>Remote: {review.remote}</p>
           <p className="lfs-endpoint">Endpoint: {review.endpoint}</p>
           <p>
+            Transport: {transportLabels[review.transport]}
+            {review.customTransfers.length ? ` (${review.customTransfers.join(', ')})` : ''}
+          </p>
+          {review.customTransfers.length > 0 && (
+            <p>
+              Git LFS will use the configured custom transfer agent(s):{' '}
+              {review.customTransfers.join(', ')}.
+            </p>
+          )}
+          <p>
             Download objects for the current checkout and fill unchanged pointers or missing files.
             Local edits are preserved. The server may supply separate object download URLs. A
             failure or cancellation can leave partial downloads or checkouts; there is no Undo.
@@ -389,6 +719,19 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
           </ul>
           {review.files.length > visible && (
             <button onClick={() => setVisible(visible + 200)}>Show more reviewed objects</button>
+          )}
+          {review.requiresLocalOptIn && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={allowLocal}
+                  onChange={(event) => setAllowLocal(event.target.checked)}
+                />{' '}
+                Allow local-file LFS transfer
+              </label>
+              <p>Enable only if you trust this local LFS repository path.</p>
+            </>
           )}
           <div className="dialog-actions">
             <button onClick={() => void pull()}>Download and check out</button>
@@ -431,14 +774,63 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
                         ? `Cached lock: ${owners.get(file.path)!.join(', ')}`
                         : 'No cached lock') + ' · Server lock state unknown'}
                 </p>
+                <button
+                  disabled={pending || anyReview || !remote}
+                  onClick={(event) => {
+                    lockTriggerFocus.current = event.currentTarget;
+                    void prepareLock(file.path);
+                  }}
+                >
+                  Lock file
+                </button>{' '}
+                <button
+                  disabled={pending || anyReview || !remote}
+                  onClick={(event) => {
+                    unlockTriggerFocus.current = event.currentTarget;
+                    void prepareUnlock({ path: file.path });
+                  }}
+                >
+                  Unlock file
+                </button>
               </li>
             ))}
           </ul>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (lockPathInput.trim()) void prepareLock(lockPathInput.trim());
+            }}
+          >
+            <label>
+              Lock tracked file path{' '}
+              <input
+                value={lockPathInput}
+                disabled={pending || anyReview || !remote}
+                maxLength={4096}
+                placeholder="path/to/file.bin"
+                onChange={(event) => setLockPathInput(event.target.value)}
+              />
+            </label>{' '}
+            <button
+              disabled={pending || anyReview || !remote || !lockPathInput.trim()}
+              onClick={(event) => {
+                lockTriggerFocus.current = event.currentTarget;
+              }}
+            >
+              Review lock
+            </button>
+          </form>
           {serverLocks && (
             <section aria-label="Server LFS locks">
               <h3>Server locks at last check</h3>
               <p>Remote: {serverLocks.remote}</p>
               <p className="lfs-endpoint">Endpoint: {serverLocks.endpoint}</p>
+              <p>
+                Transport: {transportLabels[serverLocks.transport]}
+                {serverLocks.customTransfers.length
+                  ? ` (${serverLocks.customTransfers.join(', ')})`
+                  : ''}
+              </p>
               <p>
                 Checked{' '}
                 <time dateTime={serverLocks.checkedAt}>
@@ -457,6 +849,15 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
                       {lock.owner ?? 'Unknown owner'}
                       {lock.lockedAt ? ` · ${lock.lockedAt}` : ''}
                     </p>
+                    <button
+                      disabled={pending || anyReview || !remote}
+                      onClick={(event) => {
+                        unlockTriggerFocus.current = event.currentTarget;
+                        void prepareUnlock({ lockId: lock.id, path: lock.path });
+                      }}
+                    >
+                      Unlock lock
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -477,6 +878,15 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
                   {lock.owner ?? 'Unknown owner'}
                   {lock.lockedAt ? ` · ${lock.lockedAt}` : ''}
                 </p>
+                <button
+                  disabled={pending || anyReview || !remote}
+                  onClick={(event) => {
+                    unlockTriggerFocus.current = event.currentTarget;
+                    void prepareUnlock({ lockId: lock.id, path: lock.path });
+                  }}
+                >
+                  Unlock lock
+                </button>
               </li>
             ))}
           </ul>
@@ -492,7 +902,7 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
           LFS remote{' '}
           <select
             aria-label="LFS remote"
-            disabled={pending || !!review || !!setupReview}
+            disabled={pending || anyReview}
             value={remote}
             onChange={(event) => {
               setRemote(event.target.value);
@@ -514,20 +924,20 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
           <input
             type="checkbox"
             checked={skipSmudge}
-            disabled={pending || !!review || !!setupReview || !state?.available}
+            disabled={pending || anyReview || !state?.available}
             onChange={(event) => setSkipSmudge(event.target.checked)}
           />{' '}
           Leave pointers during checkout
         </label>
         <button
           ref={setupButton}
-          disabled={pending || !!review || !!setupReview || !state?.available}
+          disabled={pending || anyReview || !state?.available}
           onClick={() => void prepareSetup()}
         >
           Review local setup
         </button>
         <button
-          disabled={pending || !!review || !!setupReview || !state?.available || !remote}
+          disabled={pending || anyReview || !state?.available || !remote}
           onClick={(event) => {
             refreshFocus.current = event.currentTarget;
             void refreshLocks();
@@ -537,20 +947,14 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
         </button>
         <button
           ref={reviewButton}
-          disabled={
-            pending ||
-            !!review ||
-            !!setupReview ||
-            !state?.available ||
-            !state.files.length ||
-            !remote
-          }
+          disabled={pending || anyReview || !state?.available || !state.files.length || !remote}
           onClick={() => void prepare()}
         >
           Review download
         </button>
         <button
-          disabled={pending || !!review || !!setupReview}
+          ref={refreshButton}
+          disabled={pending || anyReview}
           onClick={(event) => {
             refreshFocus.current = event.currentTarget;
             void load();

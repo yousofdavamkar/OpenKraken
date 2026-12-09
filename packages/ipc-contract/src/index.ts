@@ -32,6 +32,10 @@ import {
   lfsPullPreviewSchema,
   lfsLocksSchema,
   lfsSetupPreviewSchema,
+  lfsLockPreviewSchema,
+  lfsUnlockPreviewSchema,
+  lfsLockResultSchema,
+  lfsUnlockResultSchema,
 } from './lfs.js';
 export * from './lfs.js';
 import { commandIdSchema, commandUsageSchema, commandPreferencesSchema } from './commands.js';
@@ -41,6 +45,8 @@ import {
   submoduleStateSchema,
   submoduleUpdatePreviewSchema,
   submoduleSyncPreviewSchema,
+  submoduleAddPreviewSchema,
+  submoduleRemovePreviewSchema,
 } from './submodules.js';
 export * from './submodules.js';
 import {
@@ -2195,7 +2201,15 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('submoduleUpdatePreview'), preview: submoduleUpdatePreviewSchema })
     .strict(),
+  z.object({ kind: z.literal('submoduleAddPreview'), preview: submoduleAddPreviewSchema }).strict(),
+  z
+    .object({ kind: z.literal('submoduleRemovePreview'), preview: submoduleRemovePreviewSchema })
+    .strict(),
   z.object({ kind: z.literal('lfsPullPreview'), preview: lfsPullPreviewSchema }).strict(),
+  z.object({ kind: z.literal('lfsLockPreview'), preview: lfsLockPreviewSchema }).strict(),
+  z.object({ kind: z.literal('lfsUnlockPreview'), preview: lfsUnlockPreviewSchema }).strict(),
+  z.object({ kind: z.literal('lfsLockResult'), result: lfsLockResultSchema }).strict(),
+  z.object({ kind: z.literal('lfsUnlockResult'), result: lfsUnlockResultSchema }).strict(),
   z.object({ kind: z.literal('lfsState'), state: lfsStateSchema }).strict(),
   z.object({ kind: z.literal('lfsLocks'), state: lfsLocksSchema }).strict(),
   z.object({ kind: z.literal('lfsSetupPreview'), preview: lfsSetupPreviewSchema }).strict(),

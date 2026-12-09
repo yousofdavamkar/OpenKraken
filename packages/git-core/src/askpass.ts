@@ -150,14 +150,15 @@ export class AskpassBroker {
         return;
       }
       if (scope.credential) {
-        // Git runs in the C locale. A saved credential never answers SSH, proxy, or another URL.
+        // Git uses single quotes with a colon; Git LFS uses double quotes without one.
+        // A saved credential never answers SSH, proxy, or another URL.
         let answer: string | undefined;
-        const match = /^(Username|Password) for '([^']+)': ?$/.exec(input.prompt);
+        const match = /^(Username|Password) for (?:'([^']+)': ?|"([^"]+)")$/.exec(input.prompt);
         if (match && input.hint === '') {
           const credential = scope.credential;
           const expected = new URL(credential.url);
           if (match[1] === 'Password') expected.username = credential.username;
-          if (match[2] === expected.href)
+          if ((match[2] ?? match[3]) === expected.href)
             answer = match[1] === 'Username' ? credential.username : credential.password;
         }
         socket.end(

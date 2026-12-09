@@ -112,8 +112,11 @@ async function execute(
     };
   const interactive =
     request.method === 'lfsLocks' ||
+    request.method === 'lfsLock' ||
+    request.method === 'lfsUnlock' ||
     request.method === 'lfsPull' ||
     request.method === 'updateSubmodules' ||
+    request.method === 'addSubmodule' ||
     request.method === 'providerGit' ||
     request.method === 'clone' ||
     request.method === 'push' ||
@@ -125,28 +128,35 @@ async function execute(
   const context =
     request.method === 'lfsLocks'
       ? 'Refresh LFS server locks'
-      : request.method === 'lfsPull'
-        ? 'Download LFS objects'
-        : request.method === 'updateSubmodules'
-          ? 'Update submodules'
-          : request.method === 'providerGit'
-            ? request.operation.method === 'fetch'
-              ? `Fetch ${request.operation.name}`
-              : request.operation.method === 'pull'
-                ? 'Pull upstream'
-                : request.operation.method === 'deleteRemote' ||
-                    request.operation.method === 'deleteRemotePreview'
-                  ? 'Delete remote ref'
-                  : 'Push repository'
-            : request.method === 'clone'
-              ? `Clone ${request.options.url}`
-              : request.method === 'fetch'
-                ? `Fetch ${request.name}`
-                : request.method === 'pull'
-                  ? 'Pull upstream'
-                  : request.method === 'deleteRemote' || request.method === 'deleteRemotePreview'
-                    ? 'Delete remote ref'
-                    : 'Push repository';
+      : request.method === 'lfsLock'
+        ? 'Lock LFS file'
+        : request.method === 'lfsUnlock'
+          ? 'Unlock LFS file'
+          : request.method === 'lfsPull'
+            ? 'Download LFS objects'
+            : request.method === 'updateSubmodules'
+              ? 'Update submodules'
+              : request.method === 'addSubmodule'
+                ? 'Add submodule'
+                : request.method === 'providerGit'
+                  ? request.operation.method === 'fetch'
+                    ? `Fetch ${request.operation.name}`
+                    : request.operation.method === 'pull'
+                      ? 'Pull upstream'
+                      : request.operation.method === 'deleteRemote' ||
+                          request.operation.method === 'deleteRemotePreview'
+                        ? 'Delete remote ref'
+                        : 'Push repository'
+                  : request.method === 'clone'
+                    ? `Clone ${request.options.url}`
+                    : request.method === 'fetch'
+                      ? `Fetch ${request.name}`
+                      : request.method === 'pull'
+                        ? 'Pull upstream'
+                        : request.method === 'deleteRemote' ||
+                            request.method === 'deleteRemotePreview'
+                          ? 'Delete remote ref'
+                          : 'Push repository';
   const scope = interactive
     ? await authentication.open(
         request.id,
@@ -397,7 +407,39 @@ async function executeGit(
   if (request.method === 'lfsPull')
     return {
       kind: 'lfsState',
-      state: await git.lfsPull(request.repoId, request.token, signal, progress, auth),
+      state: await git.lfsPull(
+        request.repoId,
+        request.token,
+        signal,
+        progress,
+        auth,
+        request.allowLocal ?? false,
+      ),
+    };
+  if (request.method === 'lfsLockPreview')
+    return {
+      kind: 'lfsLockPreview',
+      preview: await git.lfsLockPreview(request.repoId, request.remote, request.path, signal),
+    };
+  if (request.method === 'lfsLock')
+    return {
+      kind: 'lfsLockResult',
+      result: await git.lfsLock(request.repoId, request.token, signal, auth),
+    };
+  if (request.method === 'lfsUnlockPreview')
+    return {
+      kind: 'lfsUnlockPreview',
+      preview: await git.lfsUnlockPreview(
+        request.repoId,
+        request.remote,
+        { path: request.path, lockId: request.lockId },
+        signal,
+      ),
+    };
+  if (request.method === 'lfsUnlock')
+    return {
+      kind: 'lfsUnlockResult',
+      result: await git.lfsUnlock(request.repoId, request.token, request.force, signal, auth),
     };
   if (request.method === 'lfsState')
     return { kind: 'lfsState', state: await git.lfsState(request.repoId, signal) };
@@ -408,6 +450,42 @@ async function executeGit(
     };
   if (request.method === 'submodules')
     return { kind: 'submodules', state: await git.submodules(request.repoId, signal) };
+  if (request.method === 'submoduleAddPreview')
+    return {
+      kind: 'submoduleAddPreview',
+      preview: await git.submoduleAddPreview(
+        request.repoId,
+        { url: request.url, path: request.path, branch: request.branch },
+        signal,
+      ),
+    };
+  if (request.method === 'addSubmodule')
+    return {
+      kind: 'submodules',
+      state: await git.addSubmodule(
+        request.repoId,
+        request.token,
+        request.allowLocal,
+        signal,
+        progress,
+        auth,
+      ),
+    };
+  if (request.method === 'submoduleRemovePreview')
+    return {
+      kind: 'submoduleRemovePreview',
+      preview: await git.submoduleRemovePreview(
+        request.repoId,
+        request.submoduleId,
+        request.revision,
+        signal,
+      ),
+    };
+  if (request.method === 'removeSubmodule')
+    return {
+      kind: 'submodules',
+      state: await git.removeSubmodule(request.repoId, request.token, signal),
+    };
   if (request.method === 'submoduleSyncPreview')
     return {
       kind: 'submoduleSyncPreview',
@@ -672,8 +750,12 @@ parent.on('message', (event) => {
   active.set(request.id, controller);
   const writing = [
     'syncSubmodules',
+    'addSubmodule',
+    'removeSubmodule',
     'lfsSetup',
     'lfsLocks',
+    'lfsLock',
+    'lfsUnlock',
     'lfsPull',
     'updateSubmodules',
     'addWorktree',
