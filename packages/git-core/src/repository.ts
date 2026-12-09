@@ -1,5 +1,10 @@
 import { graphRefVisibility } from '@openkraken/ipc-contract';
-import { LfsTransfers, type LfsPullPlan } from './lfs-transfers.js';
+import {
+  LfsTransfers,
+  type LfsLockPlan,
+  type LfsPullPlan,
+  type LfsUnlockPlan,
+} from './lfs-transfers.js';
 import { lfsState } from './lfs.js';
 import { LfsSetup, type LfsSetupPlan } from './lfs-setup.js';
 import type { ProviderGitTarget, ProviderRemoteAuthorization } from '@openkraken/ipc-contract';
@@ -62,6 +67,12 @@ import { GitFlow, type GitFlowFinishPlan } from './gitflow.js';
 import { Submodules } from './submodules.js';
 import { SubmoduleUpdates, type SubmoduleUpdatePlan } from './submodule-updates.js';
 import { SubmoduleSync, type SubmoduleSyncPlan } from './submodule-sync.js';
+import {
+  SubmoduleAdd,
+  SubmoduleRemove,
+  type SubmoduleAddPlan,
+  type SubmoduleRemovePlan,
+} from './submodule-lifecycle.js';
 import type { GitEditor } from './editor-document.js';
 import { RepositoryQueue } from './queue.js';
 
@@ -96,9 +107,13 @@ export class RepositoryService {
   private histories = new Map<string, HistoryCursor>();
   private snapshotQueue = new RepositoryQueue(1);
   private lfsPullPlans = new Map<string, LfsPullPlan>();
+  private lfsLockPlans = new Map<string, LfsLockPlan>();
+  private lfsUnlockPlans = new Map<string, LfsUnlockPlan>();
   private lfsSetupPlans = new Map<string, LfsSetupPlan>();
   private submoduleUpdates = new Map<string, SubmoduleUpdatePlan>();
   private submoduleSyncPlans = new Map<string, SubmoduleSyncPlan>();
+  private submoduleAddPlans = new Map<string, SubmoduleAddPlan>();
+  private submoduleRemovePlans = new Map<string, SubmoduleRemovePlan>();
   private worktreePrunes = new Map<string, WorktreePrunePlan>();
   private gitFlowPlans = new Map<string, GitFlowFinishPlan>();
   private processPool = new RepositoryQueue(3);
@@ -1235,6 +1250,8 @@ export class RepositoryService {
         repo,
         (args, options) => this.run(args, { ...options, cwd: repo.path }),
         this.lfsPullPlans,
+        this.lfsLockPlans,
+        this.lfsUnlockPlans,
       ),
     };
   }
@@ -1267,6 +1284,49 @@ export class RepositoryService {
       signal,
     );
   }
+  lfsLockPreview(id: string, remote: string, path: string, signal?: AbortSignal) {
+    const { repo, manager } = this.lfsTransfers(id);
+    return this.queue(repo.commonDir).run(
+      false,
+      () => manager.lockPreview(remote, path, signal),
+      signal,
+    );
+  }
+  lfsLock(id: string, token: string, signal?: AbortSignal, authentication?: NodeJS.ProcessEnv) {
+    const { repo, manager } = this.lfsTransfers(id);
+    return this.queue(repo.commonDir).run(
+      true,
+      () => manager.lock(token, signal, authentication),
+      signal,
+    );
+  }
+  lfsUnlockPreview(
+    id: string,
+    remote: string,
+    target: { path?: string; lockId?: string },
+    signal?: AbortSignal,
+  ) {
+    const { repo, manager } = this.lfsTransfers(id);
+    return this.queue(repo.commonDir).run(
+      false,
+      () => manager.unlockPreview(remote, target, signal),
+      signal,
+    );
+  }
+  lfsUnlock(
+    id: string,
+    token: string,
+    force: boolean,
+    signal?: AbortSignal,
+    authentication?: NodeJS.ProcessEnv,
+  ) {
+    const { repo, manager } = this.lfsTransfers(id);
+    return this.queue(repo.commonDir).run(
+      true,
+      () => manager.unlock(token, force, signal, authentication),
+      signal,
+    );
+  }
   lfsPullPreview(id: string, remote: string, signal?: AbortSignal) {
     const { repo, manager } = this.lfsTransfers(id);
     return this.queue(repo.commonDir).run(false, () => manager.preview(remote, signal), signal);
@@ -1277,17 +1337,73 @@ export class RepositoryService {
     signal?: AbortSignal,
     progress?: (text: string) => void,
     authentication?: NodeJS.ProcessEnv,
+    allowLocal = false,
   ) {
     const { repo, manager } = this.lfsTransfers(id);
     return this.queue(repo.commonDir).run(
       true,
-      () => manager.pull(token, signal, progress, authentication),
+      () => manager.pull(token, signal, progress, authentication, allowLocal),
       signal,
     );
   }
   submodules(id: string, signal?: AbortSignal) {
     const { repo, manager } = this.submoduleManager(id);
     return this.queue(repo.commonDir).run(false, () => manager.list(signal), signal);
+  }
+  submoduleAddPreview(
+    id: string,
+    input: { url: string; path: string; branch?: string },
+    signal?: AbortSignal,
+  ) {
+    const { repo } = this.submoduleManager(id);
+    const manager = new SubmoduleAdd(
+      repo,
+      (args, options) => this.run(args, options),
+      this.submoduleAddPlans,
+    );
+    return this.queue(repo.commonDir).run(false, () => manager.preview(input, signal), signal);
+  }
+  addSubmodule(
+    id: string,
+    token: string,
+    allowLocal: boolean,
+    signal?: AbortSignal,
+    progress?: (text: string) => void,
+    authentication?: NodeJS.ProcessEnv,
+  ) {
+    const { repo } = this.submoduleManager(id);
+    const manager = new SubmoduleAdd(
+      repo,
+      (args, options) => this.run(args, options),
+      this.submoduleAddPlans,
+    );
+    return this.queue(repo.commonDir).run(
+      true,
+      () => manager.add(token, allowLocal, signal, progress, authentication),
+      signal,
+    );
+  }
+  submoduleRemovePreview(id: string, submoduleId: string, revision: string, signal?: AbortSignal) {
+    const { repo } = this.submoduleManager(id);
+    const manager = new SubmoduleRemove(
+      repo,
+      (args, options) => this.run(args, options),
+      this.submoduleRemovePlans,
+    );
+    return this.queue(repo.commonDir).run(
+      false,
+      () => manager.preview(submoduleId, revision, signal),
+      signal,
+    );
+  }
+  removeSubmodule(id: string, token: string, signal?: AbortSignal) {
+    const { repo } = this.submoduleManager(id);
+    const manager = new SubmoduleRemove(
+      repo,
+      (args, options) => this.run(args, options),
+      this.submoduleRemovePlans,
+    );
+    return this.queue(repo.commonDir).run(true, () => manager.remove(token, signal), signal);
   }
   submoduleSyncPreview(id: string, signal?: AbortSignal) {
     const { repo } = this.submoduleManager(id);
@@ -1478,7 +1594,11 @@ export class RepositoryService {
     this.gitFlowPlans.clear();
     this.submoduleUpdates.clear();
     this.submoduleSyncPlans.clear();
+    this.submoduleAddPlans.clear();
+    this.submoduleRemovePlans.clear();
     this.lfsPullPlans.clear();
+    this.lfsLockPlans.clear();
+    this.lfsUnlockPlans.clear();
     this.lfsSetupPlans.clear();
     await Promise.all([...this.histories.values()].map((cursor) => cursor.close()));
     this.histories.clear();

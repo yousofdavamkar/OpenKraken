@@ -44,6 +44,145 @@ test('activity IPC permits reading and clearing but never renderer-supplied log 
     activityStateSchema.safeParse({ entries: Array(501).fill(entry), warning: null }).success,
   ).toBe(false);
 });
+test('submodule add and remove IPC enforce strict paths, service-owned identities and explicit local opt-in', () => {
+  const base = { id: '00000000-0000-4000-8000-000000000001', repoId: 'a'.repeat(64) };
+  const addPreview = {
+    ...base,
+    method: 'submoduleAddPreview',
+    url: 'https://example.test/team/lib.git',
+    path: 'libs/core',
+    branch: 'main',
+  };
+  const addConfirm = { ...base, method: 'addSubmodule', token: base.id, allowLocal: false };
+  const removePreview = {
+    ...base,
+    method: 'submoduleRemovePreview',
+    submoduleId: 'b'.repeat(64),
+    revision: 'c'.repeat(64),
+  };
+  const removeConfirm = { ...base, method: 'removeSubmodule', token: base.id };
+  for (const schema of [requestSchema, serviceRequestSchema]) {
+    expect(schema.safeParse(addPreview).success).toBe(true);
+    expect(schema.safeParse(addConfirm).success).toBe(true);
+    expect(schema.safeParse(removePreview).success).toBe(true);
+    expect(schema.safeParse(removeConfirm).success).toBe(true);
+    for (const badPath of [
+      '../outside',
+      'libs/../outside',
+      '/absolute',
+      'libs/trailing/',
+      '.git',
+      'libs/.git/hooks',
+      'libs\\.git',
+      '-option',
+      'a:b',
+      'bad\npath',
+      '',
+    ])
+      expect(schema.safeParse({ ...addPreview, path: badPath }).success).toBe(false);
+    for (const badUrl of ['-option', 'https://example.test/\nbad', ''])
+      expect(schema.safeParse({ ...addPreview, url: badUrl }).success).toBe(false);
+    for (const badBranch of ['--force', 'two words', 'line\nbreak', ''])
+      expect(schema.safeParse({ ...addPreview, branch: badBranch }).success).toBe(false);
+    for (const extra of [{ force: true }, { recursive: true }, { args: ['--depth=1'] }])
+      expect(schema.safeParse({ ...addPreview, ...extra }).success).toBe(false);
+    for (const extra of [
+      { url: 'file:///outside' },
+      { path: 'libs/other' },
+      { branch: 'main' },
+      { force: true },
+      { allowLocal: undefined },
+      { token: 'invalid' },
+    ])
+      expect(schema.safeParse({ ...addConfirm, ...extra }).success).toBe(false);
+    for (const extra of [
+      { path: 'libs/core' },
+      { force: true },
+      { url: 'https://example.test/lib.git' },
+      { submoduleId: '../outside' },
+      { revision: 'HEAD' },
+    ])
+      expect(schema.safeParse({ ...removePreview, ...extra }).success).toBe(false);
+    for (const extra of [
+      { path: 'libs/core' },
+      { submoduleId: 'b'.repeat(64) },
+      { force: true },
+      { token: 'invalid' },
+    ])
+      expect(schema.safeParse({ ...removeConfirm, ...extra }).success).toBe(false);
+  }
+});
+
+test('LFS lock and unlock IPC enforce strict relative paths, review tokens and explicit force opt-in', () => {
+  const base = { id: '00000000-0000-4000-8000-000000000001', repoId: 'a'.repeat(64) };
+  const lockPreview = { ...base, method: 'lfsLockPreview', remote: 'origin', path: 'assets/a.bin' };
+  const lockConfirm = { ...base, method: 'lfsLock', token: base.id };
+  const unlockByPath = {
+    ...base,
+    method: 'lfsUnlockPreview',
+    remote: 'origin',
+    path: 'assets/a.bin',
+  };
+  const unlockById = { ...base, method: 'lfsUnlockPreview', remote: 'origin', lockId: 'lock-42' };
+  const unlockConfirm = { ...base, method: 'lfsUnlock', token: base.id, force: false };
+  const pullLocal = { ...base, method: 'lfsPull', token: base.id, allowLocal: true };
+  for (const schema of [requestSchema, serviceRequestSchema]) {
+    expect(schema.safeParse(lockPreview).success).toBe(true);
+    expect(schema.safeParse(lockConfirm).success).toBe(true);
+    expect(schema.safeParse(unlockByPath).success).toBe(true);
+    expect(schema.safeParse(unlockById).success).toBe(true);
+    expect(schema.safeParse(unlockConfirm).success).toBe(true);
+    expect(schema.safeParse(pullLocal).success).toBe(true);
+    expect(schema.safeParse({ ...pullLocal, allowLocal: 'yes' }).success).toBe(false);
+    expect(
+      schema.safeParse({ ...base, method: 'lfsUnlockPreview', remote: 'origin' }).success,
+    ).toBe(false);
+    for (const badPath of [
+      '../secret',
+      '/etc/passwd',
+      '--force',
+      '.git/config',
+      'a\\b',
+      'a:b',
+      'a\0b',
+      'a\nb',
+      '',
+    ]) {
+      expect(schema.safeParse({ ...lockPreview, path: badPath }).success).toBe(false);
+      expect(schema.safeParse({ ...unlockByPath, path: badPath }).success).toBe(false);
+    }
+    for (const badId of ['--force', 'has space', 'line\nbreak', ''])
+      expect(schema.safeParse({ ...unlockById, lockId: badId }).success).toBe(false);
+    for (const extra of [
+      { path: 'assets/a.bin' },
+      { remote: 'origin' },
+      { endpoint: 'https://outside.test' },
+      { force: true },
+      { token: 'invalid' },
+    ])
+      expect(schema.safeParse({ ...lockConfirm, ...extra }).success).toBe(false);
+    for (const extra of [
+      { path: 'assets/a.bin' },
+      { lockId: 'lock-42' },
+      { remote: 'origin' },
+      { endpoint: 'https://outside.test' },
+      { force: undefined },
+      { token: 'invalid' },
+    ])
+      expect(schema.safeParse({ ...unlockConfirm, ...extra }).success).toBe(false);
+  }
+  for (const action of ['addSubmodule', 'removeSubmodule', 'lfsLock', 'lfsUnlock'])
+    expect(
+      activityEntrySchema.safeParse({
+        id: base.id,
+        action,
+        startedAt: 1,
+        finishedAt: 2,
+        outcome: 'succeeded',
+      }).success,
+    ).toBe(true);
+});
+
 test('submodule URL synchronization accepts only service reviews and no caller paths or network controls', () => {
   const base = { id: '00000000-0000-4000-8000-000000000001', repoId: 'a'.repeat(64) };
   const preview = { ...base, method: 'submoduleSyncPreview' };

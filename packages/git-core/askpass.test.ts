@@ -187,13 +187,23 @@ test.each([
           })
         ).stdout.toString(),
       ).toBe('fixture-user\n');
+      expect(
+        (
+          await runProcess(helper, [`Username for "${url}"`], {
+            env: scope.environment,
+          })
+        ).stdout.toString(),
+      ).toBe('fixture-user\n');
       for (const prompt of [
         `Password for 'https://fixture-user@other.test${pathname}': `,
+        `Password for "https://fixture-user@other.test${pathname}"`,
         `Password for 'https://fixture-user@${host}${pathname.replace('/project.git', '/other.git')}': `,
+        `Password for "https://fixture-user@${host}${pathname.replace('/project.git', '/other.git')}"`,
         `Password for 'https://fixture-user@${host}${pathname.replace('/project.git', '/sibling/project.git')}': `,
         `Password for 'https://fixture-user@${host}${pathname.replace('/project.git', '/hidden/../project.git')}': `,
         `Password for 'https://fixture-user@${host}:443${pathname}': `,
         `Password for 'http://fixture-user@${host}${pathname}': `,
+        `Password for "http://fixture-user@${host}${pathname}"`,
         `Password for 'https://someone-else@${host}${pathname}': `,
         `Password for 'https://fixture-user@${host}${pathname}?secret': `,
         'Enter passphrase for SSH key: ',
@@ -202,6 +212,13 @@ test.each([
       const prompt = `Password for 'https://fixture-user@${host}${pathname}': `;
       expect(
         (await runProcess(helper, [prompt], { env: scope.environment })).stdout.toString(),
+      ).toBe('fixture-provider-token\n');
+      expect(
+        (
+          await runProcess(helper, [`Password for "https://fixture-user@${host}${pathname}"`], {
+            env: scope.environment,
+          })
+        ).stdout.toString(),
       ).toBe('fixture-provider-token\n');
       expect(
         (await runProcess(helper, [prompt], { env: scope.environment })).stdout.toString(),
