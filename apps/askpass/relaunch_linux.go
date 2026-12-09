@@ -85,7 +85,8 @@ func runRelaunch(args []string) int {
 		return reopenPredecessor(args[1], args[2], args[3], size, args[5], previousSize, args[7], beforeRename, originalFolder)
 	}
 	if _, ok := restartVerifiedFile(args[1], args[3], size, 1, false); !ok {
-		return restore(true)
+		_, statErr := os.Lstat(args[1])
+		return restore(!os.IsNotExist(statErr))
 	}
 	commandToRun := restartCommand(args[1], args[2], false)
 	if commandToRun.Start() != nil {

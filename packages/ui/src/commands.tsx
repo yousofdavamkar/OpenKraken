@@ -36,11 +36,13 @@ class CommandRegistry {
     this.revision = state.revision;
     let bindings: Bindings = {};
     let error =
-      state.warning === 'unreadable'
-        ? 'Saved settings cannot be read. Check the settings file and restart before saving changes.'
-        : state.warning
-          ? 'Saved settings could not be read. Default shortcuts are active; Apply will preserve a copy of damaged settings before repair.'
-          : '';
+      state.warning === 'unsupported-version'
+        ? 'Saved settings were written by a newer version of OpenKraken and are preserved read-only. Upgrade OpenKraken before saving changes.'
+        : state.warning === 'unreadable'
+          ? 'Saved settings cannot be read. Check the settings file and restart before saving changes.'
+          : state.warning
+            ? 'Saved settings could not be read. Default shortcuts are active; Apply will preserve a copy of damaged settings before repair.'
+            : '';
     try {
       bindings = parseKeymap(state.keymap);
     } catch {

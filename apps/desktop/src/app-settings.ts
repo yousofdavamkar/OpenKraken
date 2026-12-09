@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { detectUnsupportedFutureVersion } from './profile-version.js';
 import {
   agentStatusSettingsSchema,
   aiSettingsSchema,
@@ -99,7 +100,7 @@ export class AppSettings {
   }
   private async readSource() {
     try {
-      const info = await stat(this.file);
+      const info = await lstat(this.file);
       if (!info.isFile() || info.size > maxSettingsBytes)
         throw new Error('Unsupported settings file.');
       return await readFile(this.file, 'utf8');
@@ -114,7 +115,13 @@ export class AppSettings {
       if (this.source === null) return;
       this.state.initialized = true;
       try {
-        const disk = diskSchema.parse(JSON.parse(this.source));
+        const parsed: unknown = JSON.parse(this.source);
+        if (detectUnsupportedFutureVersion(parsed, 1) !== null) {
+          this.state.warning = 'unsupported-version';
+          this.preferencesInitialized = true;
+          return;
+        }
+        const disk = diskSchema.parse(parsed);
         for (const id of Object.keys(disk.commands?.usage ?? {}) as CommandId[])
           if (disk.commands!.usage[id]!.time > Date.now() + 300000) delete disk.commands!.usage[id];
         this.appearance = disk.appearance ?? this.appearance;
@@ -385,6 +392,10 @@ export class AppSettings {
     const keepPreferences = initializePreferences || this.preferencesInitialized;
     const keepAi = saveAi || this.aiSaved;
     const keepAgentStatus = saveAgentStatus || this.agentStatusSaved;
+    if (this.state.warning === 'unsupported-version')
+      throw new Error(
+        'Settings were written by a newer version of OpenKraken and are preserved read-only. Upgrade OpenKraken before saving changes.',
+      );
     if (this.state.warning === 'unreadable' || (this.state.warning === 'corrupt' && !repair))
       throw new Error('Settings could not be read. Repair the settings before saving changes.');
     if ((await this.readSource()) !== this.source)

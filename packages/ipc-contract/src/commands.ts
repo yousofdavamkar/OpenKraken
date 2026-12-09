@@ -414,7 +414,7 @@ export const commandPreferencesSchema = z
     keymap: z.string().max(32768),
     usage: commandUsageSchema,
     initialized: z.boolean(),
-    warning: z.enum(['corrupt', 'unreadable']).nullable(),
+    warning: z.enum(['corrupt', 'unreadable', 'unsupported-version']).nullable(),
   })
   .strict();
 export type CommandPreferences = z.infer<typeof commandPreferencesSchema>;

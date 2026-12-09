@@ -55,6 +55,7 @@ export const providerAccountSchema = z
     login: z.string().min(1).max(255),
     authentication: z.enum(['device', 'pkce']).optional(),
     expiresAt: z.number().int().positive().optional(),
+    credentialStatus: z.enum(['missing', 'corrupt']).optional(),
   })
   .strict()
   .refine(
@@ -78,6 +79,16 @@ export const providerAccountsSchema = z
   .object({
     keychainAvailable: z.boolean(),
     accounts: z.array(providerAccountSchema).max(50),
+    warning: z
+      .enum([
+        'corrupt-metadata',
+        'unreadable-metadata',
+        'missing-credentials',
+        'corrupt-credentials',
+        'orphaned-credentials',
+      ])
+      .optional(),
+    orphanedSecrets: z.number().int().positive().max(1000).optional(),
   })
   .strict();
 export const providerConnectSchema = z

@@ -55,9 +55,9 @@ function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
       </p>
       {state?.warning && (
         <p role="alert">
-          Diagnostic storage is{' '}
-          {state.warning === 'changed' ? 'changed outside the app' : 'unavailable'}. Logging has
-          stopped for this session. Files that could not be safely updated were left in place.
+          {state.warning === 'unsupported-version'
+            ? 'Diagnostic logs were written by a newer version of OpenKraken and were left untouched. Logging has stopped for this session.'
+            : `Diagnostic storage is ${state.warning === 'changed' ? 'changed outside the app' : 'unavailable'}. Logging has stopped for this session. Files that could not be safely updated were left in place.`}
         </p>
       )}
       {error && <p role="alert">{error}</p>}

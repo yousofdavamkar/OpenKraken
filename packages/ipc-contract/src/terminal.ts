@@ -1,10 +1,12 @@
 import { z } from 'zod';
 export const MAX_TERMINAL_SESSIONS = 8;
 const id = z.string().uuid();
-export const terminalSizeSchema = z.object({
-  cols: z.number().int().min(2).max(500),
-  rows: z.number().int().min(1).max(500),
-});
+export const terminalSizeSchema = z
+  .object({
+    cols: z.number().int().min(2).max(500),
+    rows: z.number().int().min(1).max(500),
+  })
+  .strict();
 const session = z.object({ id, sessionId: id });
 export const terminalRequests = [
   session

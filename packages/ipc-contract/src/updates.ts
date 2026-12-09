@@ -47,7 +47,7 @@ export const updatesStateSchema = z.strictObject({
       enabled: z.boolean(),
       revision: z.uuid().nullable(),
       nextCheckAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
-      warning: z.enum(['storage']).nullable(),
+      warning: z.enum(['storage', 'unsupported-version']).nullable(),
       host: z.string().max(2048).nullable(),
     })
     .default({ enabled: false, revision: null, nextCheckAt: null, warning: null, host: null }),
@@ -57,6 +57,7 @@ export const updatesStateSchema = z.strictObject({
       'invalid-release',
       'rollback',
       'storage',
+      'unsupported-version',
       'integrity',
       'cancelled',
       'timeout',

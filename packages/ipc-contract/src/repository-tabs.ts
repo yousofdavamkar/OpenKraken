@@ -13,7 +13,7 @@ export const repositoryTabsStateSchema = z.strictObject({
   tabs: z.array(repositoryTabSchema).max(maxRepositoryTabs),
   active: repoId.nullable(),
   /** Set when saved tabs could not be read or the latest change could not be saved. */
-  warning: z.enum(['unreadable', 'corrupt', 'unsaved']).nullable(),
+  warning: z.enum(['unreadable', 'corrupt', 'unsaved', 'unsupported-version']).nullable(),
 });
 export type RepositoryTabsState = z.infer<typeof repositoryTabsStateSchema>;
 export const repositoryTabRequests = [

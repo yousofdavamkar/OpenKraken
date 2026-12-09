@@ -478,7 +478,9 @@ function createWindow(checkEntry = false) {
     discoveredRepositories.clear();
     void terminals.close();
     for (const controller of providerRequests.values()) controller.abort();
+    for (const controller of aiRequests.values()) controller.abort();
     for (const controller of jiraRequests.values()) controller.abort();
+    aiService?.discardAllPreviews();
     providers?.deviceCancel();
     providers?.gitlabCancel();
     providers?.bitbucketCancel();
@@ -552,7 +554,9 @@ function createWindow(checkEntry = false) {
     contextMenu = undefined;
     for (const id of pending.keys()) service?.postMessage({ id });
     for (const controller of providerRequests.values()) controller.abort();
+    for (const controller of aiRequests.values()) controller.abort();
     for (const controller of jiraRequests.values()) controller.abort();
+    aiService?.discardAllPreviews();
     providers?.deviceCancel();
     providers?.gitlabCancel();
     providers?.bitbucketCancel();

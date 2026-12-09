@@ -69,9 +69,29 @@ function AccountsDialog({ close }: { close: () => void }) {
       {state && !state.keychainAvailable && (
         <p role="status">Unlock or enable your operating-system keychain to connect a provider.</p>
       )}
+      {state?.warning && (
+        <p role="alert">
+          {state.warning === 'corrupt-metadata'
+            ? 'Saved provider account metadata was damaged and backed up. Reconnect your accounts to restore them.'
+            : state.warning === 'unreadable-metadata'
+              ? 'Saved provider account metadata could not be read. Check the profile directory before reconnecting.'
+              : state.warning === 'corrupt-credentials'
+                ? 'One or more saved provider credentials could not be read. Reconnect or forget affected accounts.'
+                : state.warning === 'missing-credentials'
+                  ? 'One or more accounts are missing saved credentials. Reconnect or forget affected accounts.'
+                  : 'Unused orphaned credential files were detected and will be cleaned up when you reconnect or forget an account.'}
+        </p>
+      )}
       {state?.accounts.map((account) => (
         <section key={account.id} className="remote-entry">
           <strong>{account.login}</strong>
+          {account.credentialStatus && (
+            <p role="alert">
+              {account.credentialStatus === 'missing'
+                ? 'Saved credential is missing. Reconnect or forget this account.'
+                : 'Saved credential is unreadable or damaged. Reconnect or forget this account.'}
+            </p>
+          )}
           <p>
             {account.provider === 'bitbucket-dc'
               ? 'Bitbucket Data Center'

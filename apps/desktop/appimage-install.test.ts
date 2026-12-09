@@ -392,3 +392,119 @@ test.skipIf(process.platform !== 'linux' || !['x64', 'arm64'].includes(process.a
     }
   },
 );
+
+test.skipIf(process.platform !== 'linux')(
+  'interrupted recovery with journal, verified predecessor, and missing target restores the predecessor safely',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'openkraken-appimage-missing-target-'));
+    const target = join(root, 'OpenKraken.AppImage');
+    const source = join(root, 'artifact.ready');
+    const dir = target + '.openkraken-update';
+    try {
+      // 1. Recover via recoverAppImageUpdate when target was removed mid-restore.
+      await writeFile(target, oldImage, { mode: 0o700 });
+      await writeFile(source, newImage, { mode: 0o600 });
+      const staged = await stageAppImageUpdate(
+        { target, source, artifact, version: '0.2.0', arch: 'x64' },
+        new AbortController().signal,
+      );
+      await staged.arm();
+      await staged.commit();
+      await unlink(target);
+
+      expect(await recoverAppImageUpdate(target, '0.1.0')).toBe('restored');
+      expect(await readFile(target)).toEqual(oldImage);
+      await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      // 2. Recover via rollbackAppImageUpdate when target is absent.
+      const staged2 = await stageAppImageUpdate(
+        { target, source, artifact, version: '0.2.0', arch: 'x64' },
+        new AbortController().signal,
+      );
+      await staged2.arm();
+      await staged2.commit();
+      await unlink(target);
+
+      await rollbackAppImageUpdate(target);
+      expect(await readFile(target)).toEqual(oldImage);
+      await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      // 3. Tampered predecessor with missing target must be rejected and never installed.
+      const staged3 = await stageAppImageUpdate(
+        { target, source, artifact, version: '0.2.0', arch: 'x64' },
+        new AbortController().signal,
+      );
+      await staged3.arm();
+      await staged3.commit();
+      await unlink(target);
+      await writeFile(join(dir, 'previous.AppImage'), image('tampered-old'), { mode: 0o700 });
+
+      await expect(recoverAppImageUpdate(target, '0.1.0')).rejects.toThrow();
+      await expect(stat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'linux')(
+  'interrupted partial staging before transaction journal publication is discarded cleanly',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'openkraken-appimage-partial-stage-'));
+    const target = join(root, 'OpenKraken.AppImage');
+    const source = join(root, 'artifact.ready');
+    const dir = target + '.openkraken-update';
+    try {
+      await writeFile(target, oldImage, { mode: 0o700 });
+      await writeFile(source, newImage, { mode: 0o600 });
+
+      // Empty staging directory left by an interrupted mkdir.
+      await mkdir(dir, { mode: 0o700 });
+      expect(await recoverAppImageUpdate(target, '0.1.0')).toBe('discarded');
+      await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(target)).toEqual(oldImage);
+
+      // Partial next.AppImage + transaction.tmp without published transaction.json.
+      await mkdir(dir, { mode: 0o700 });
+      await writeFile(join(dir, 'next.AppImage'), image('partial-next'), { mode: 0o700 });
+      await writeFile(join(dir, 'transaction.tmp'), '{"schemaVersion":1', { mode: 0o600 });
+      expect(await recoverAppImageUpdate(target, '0.1.0')).toBe('discarded');
+      await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(target)).toEqual(oldImage);
+
+      // Subsequent normal staging and commit succeeds cleanly.
+      const staged = await stageAppImageUpdate(
+        { target, source, artifact, version: '0.2.0', arch: 'x64' },
+        new AbortController().signal,
+      );
+      await staged.arm();
+      await staged.commit();
+      expect(await readFile(target)).toEqual(newImage);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'linux')(
+  'future schemaVersion in transaction.json is rejected without destroying recovery files',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'openkraken-appimage-future-journal-'));
+    const target = join(root, 'OpenKraken.AppImage');
+    const dir = target + '.openkraken-update';
+    try {
+      await writeFile(target, oldImage, { mode: 0o700 });
+      await mkdir(dir, { mode: 0o700 });
+      const futureJournal = JSON.stringify({ schemaVersion: 99, futureField: 'keep' });
+      await writeFile(join(dir, 'transaction.json'), futureJournal, { mode: 0o600 });
+      await writeFile(join(dir, 'previous.AppImage'), oldImage, { mode: 0o700 });
+
+      await expect(recoverAppImageUpdate(target, '0.1.0')).rejects.toThrow();
+      expect(await readFile(join(dir, 'transaction.json'), 'utf8')).toBe(futureJournal);
+      expect(await readFile(join(dir, 'previous.AppImage'))).toEqual(oldImage);
+      expect(await readFile(target)).toEqual(oldImage);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
