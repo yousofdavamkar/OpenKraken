@@ -1,17 +1,39 @@
 import { useEffect, useState } from 'react';
+import { autoFetchIntervals, type AutoFetchInterval } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
-const choices = [0, 5, 15, 30];
+import {
+  isUserPreferencesLoaded,
+  saveRepoPreference,
+  useUserPreferences,
+} from './user-preferences.js';
+
 export function AutomaticFetch({ repoId }: { repoId: string }) {
-  const key = `openkraken.autoFetch.${repoId}`;
-  const [minutes, setMinutes] = useState(() => {
-    try {
-      const value = Number(localStorage.getItem(key));
-      return choices.includes(value) ? value : 0;
-    } catch {
-      return 0;
-    }
-  });
+  const preferences = useUserPreferences();
+  const stored = preferences.repoPreferences[repoId]?.autoFetchInterval;
+  const resolved: AutoFetchInterval =
+    stored !== undefined
+      ? stored
+      : isUserPreferencesLoaded()
+        ? preferences.autoFetchInterval
+        : (() => {
+            try {
+              const legacy = Number(localStorage.getItem(`openkraken.autoFetch.${repoId}`));
+              return (autoFetchIntervals as readonly number[]).includes(legacy)
+                ? (legacy as AutoFetchInterval)
+                : preferences.autoFetchInterval;
+            } catch {
+              return preferences.autoFetchInterval;
+            }
+          })();
+
+  const [override, setOverride] = useState<AutoFetchInterval | undefined>(undefined);
+  const minutes = override ?? resolved;
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    setOverride(undefined);
+  }, [repoId, stored, preferences.autoFetchInterval]);
+
   useEffect(() => {
     if (!minutes) return;
     let stopped = false;
@@ -96,6 +118,7 @@ export function AutomaticFetch({ repoId }: { repoId: string }) {
       if (requestId) void window.openkraken.cancel(requestId);
     };
   }, [repoId, minutes]);
+
   return (
     <>
       <label>
@@ -103,17 +126,15 @@ export function AutomaticFetch({ repoId }: { repoId: string }) {
         <select
           value={minutes}
           onChange={(event) => {
-            const value = Number(event.target.value);
-            setMinutes(value);
+            const value = Number(event.target.value) as AutoFetchInterval;
+            setOverride(value);
             setNotice('');
-            try {
-              localStorage.setItem(key, String(value));
-            } catch {
+            void saveRepoPreference(repoId, { autoFetchInterval: value }).catch(() => {
               /* Session setting still applies. */
-            }
+            });
           }}
         >
-          {choices.map((value) => (
+          {autoFetchIntervals.map((value) => (
             <option value={value} key={value}>
               {value ? `Every ${value} minutes` : 'Off'}
             </option>

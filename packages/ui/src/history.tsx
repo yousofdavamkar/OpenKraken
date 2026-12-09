@@ -65,6 +65,7 @@ import {
   type ColumnLayout,
   type HistoryColumnKey,
 } from './history-columns.js';
+import { saveRepoPreference, useUserPreferences } from './user-preferences.js';
 const noRefs: Ref[] = [];
 const storage = () => {
   try {
@@ -282,24 +283,67 @@ export function History() {
     if (references?.opener.isConnected) references.opener.focus({ preventScroll: true });
     else viewport.current?.focus({ preventScroll: true });
   };
+  const userPreferences = useUserPreferences();
+  const savedColumns = repoId ? userPreferences.repoPreferences[repoId]?.historyColumns : undefined;
   const [columnLayout, setColumnLayout] = useState<ColumnLayout>(defaultColumnLayout);
   const columnLayoutRef = useRef(columnLayout);
   columnLayoutRef.current = columnLayout;
+  const editedRepoRef = useRef<string | undefined>(undefined);
+  const previousRepoRef = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
+    if (previousRepoRef.current !== repoId) {
+      previousRepoRef.current = repoId;
+      editedRepoRef.current = undefined;
+    }
+    if (!repoId) {
+      const defaults = defaultColumnLayout();
+      columnLayoutRef.current = defaults;
+      setColumnLayout(defaults);
+      return;
+    }
+    if (editedRepoRef.current === repoId) return;
     const store = storage();
-    setColumnLayout(repoId && store ? loadColumnLayout(repoId, store) : defaultColumnLayout());
-  }, [repoId]);
+    const loaded = store ? loadColumnLayout(repoId, store) : defaultColumnLayout();
+    if (savedColumns) {
+      const nextWidths = { ...loaded.widths };
+      for (const key of columnKeys) {
+        const value = savedColumns[key];
+        if (typeof value === 'number' && Number.isFinite(value))
+          nextWidths[key] = clampColumn(key, value);
+      }
+      loaded.widths = nextWidths;
+    }
+    columnLayoutRef.current = loaded;
+    setColumnLayout(loaded);
+  }, [repoId, savedColumns]);
+  const persistColumnWidths = (widthsToSave: ColumnLayout['widths']) => {
+    if (!repoId) return;
+    const patch = Object.fromEntries(
+      columnKeys
+        .filter((key) => widthsToSave[key] !== defaultColumnWidths[key])
+        .map((key) => [key, clampColumn(key, widthsToSave[key])]),
+    );
+    void saveRepoPreference(repoId, {
+      historyColumns: Object.keys(patch).length ? patch : null,
+    }).catch(() => {});
+  };
   const commitColumns = () => {
+    if (!repoId) return;
+    editedRepoRef.current = repoId;
     const store = storage();
-    if (repoId && store) saveColumnLayout(repoId, columnLayoutRef.current, store);
+    if (store) saveColumnLayout(repoId, columnLayoutRef.current, store);
+    persistColumnWidths(columnLayoutRef.current.widths);
   };
   const applyColumnLayout = (next: ColumnLayout) => {
+    if (repoId) editedRepoRef.current = repoId;
     columnLayoutRef.current = next;
     setColumnLayout(next);
     const store = storage();
     if (repoId && store) saveColumnLayout(repoId, next, store);
+    persistColumnWidths(next.widths);
   };
-  const resize = (column: ColumnKey, width: number) =>
+  const resize = (column: ColumnKey, width: number) => {
+    if (repoId) editedRepoRef.current = repoId;
     setColumnLayout((current) => {
       const next = {
         ...current,
@@ -308,6 +352,7 @@ export function History() {
       columnLayoutRef.current = next;
       return next;
     });
+  };
   const reorder = (source: HistoryColumnKey, target: HistoryColumnKey) => {
     const nextOrder = reorderColumn(columnLayoutRef.current.order, source, target);
     applyColumnLayout({ ...columnLayoutRef.current, order: nextOrder });

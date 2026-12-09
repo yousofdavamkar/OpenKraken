@@ -254,3 +254,74 @@ test('tab shortcuts cycle, close and reopen tabs, including a tab saved before a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('tabs support drag-to-reorder persistence, Mod+1..9 shortcuts, and opt-in reopen last tab on launch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'openkraken-tabs-upgrades-'));
+  const names = ['alpha', 'beta', 'gamma'];
+  const paths = names.map((name) => createFixture(join(root, name), 'linear', 2));
+  const profile = join(root, 'profile');
+  const launch = () =>
+    electron.launch({ args: [resolve('apps/desktop'), `--user-data-dir=${profile}`] });
+  let app = await launch();
+  try {
+    let page = await app.firstWindow();
+    let tabs = page.getByRole('navigation', { name: 'Repository tabs' });
+    const heading = (name: string) => page.getByRole('heading', { name, exact: true });
+    for (const [index, path] of paths.entries()) {
+      await app.evaluate(({ dialog }, selected) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+      }, path);
+      await (
+        index === 0
+          ? page.getByRole('button', { name: 'Open a repository', exact: true })
+          : tabs.getByRole('button', { name: 'New tab', exact: true })
+      ).click();
+      await expect(heading(names[index]!)).toBeVisible();
+    }
+
+    // Direct tab selection via Mod+1 / Mod+2 / Mod+3.
+    await pressShortcut(app, 'Control+1');
+    await expect(heading('alpha')).toBeVisible();
+    await pressShortcut(app, 'Control+3');
+    await expect(heading('gamma')).toBeVisible();
+    await pressShortcut(app, 'Control+2');
+    await expect(heading('beta')).toBeVisible();
+
+    // Drag gamma before alpha and verify the reordered tabs persist.
+    const gammaTab = tabs.locator('.repo-tab', { hasText: 'gamma' });
+    const alphaTab = tabs.locator('.repo-tab', { hasText: 'alpha' });
+    await gammaTab.dragTo(alphaTab);
+    await expect(tabs.getByRole('button', { name: /^Repository tab / })).toHaveText([
+      'gamma',
+      'alpha',
+      'beta',
+    ]);
+
+    // Enable opt-in "Reopen last active tab on launch" in Preferences.
+    await page.getByRole('button', { name: 'Preferences', exact: true }).click();
+    const prefsDialog = page.getByRole('dialog', { name: 'Preferences', exact: true });
+    const reopenCheckbox = prefsDialog.getByRole('checkbox', {
+      name: 'Reopen last active tab on launch',
+    });
+    await expect(reopenCheckbox).not.toBeChecked();
+    await reopenCheckbox.check();
+    await prefsDialog.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(prefsDialog.getByRole('status')).toHaveText('Preferences saved.');
+    await prefsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await app.close();
+
+    // Relaunch: reordered tabs return and the last active tab (beta) reopens automatically.
+    app = await launch();
+    page = await app.firstWindow();
+    tabs = page.getByRole('navigation', { name: 'Repository tabs' });
+    await expect(tabs.getByRole('button', { name: /^Repository tab / })).toHaveText([
+      'gamma',
+      'alpha',
+      'beta',
+    ]);
+    await expect(heading('beta')).toBeVisible();
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

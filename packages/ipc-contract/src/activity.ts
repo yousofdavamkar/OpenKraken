@@ -52,6 +52,10 @@ export const activityActions = {
   providerDisconnect: 'Disconnect provider account',
   appearanceSave: 'Save appearance',
   commandKeymapSave: 'Save keyboard shortcuts',
+  externalToolsSave: 'Save external tools',
+  openInExternalEditor: 'Open in external editor',
+  openInExternalDiff: 'Open in external diff tool',
+  userPreferencesSave: 'Save preferences',
 } as const;
 export type ActivityAction = keyof typeof activityActions;
 const time = z.number().int().min(0).max(8640000000000000);

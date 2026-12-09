@@ -30,6 +30,16 @@ export const commandCatalog = {
     category: 'Settings',
     keywords: 'theme light dark system colors',
   },
+  'app.preferences': {
+    label: 'Preferences',
+    category: 'Settings',
+    keywords: 'settings startup reopen tab automatic fetch interval defaults',
+  },
+  'settings.externalTools': {
+    label: 'External tools',
+    category: 'Settings',
+    keywords: 'external editor diff tool vscode code codium zed meld kdiff3 bcompare custom',
+  },
   'app.commands': {
     label: 'Command palette',
     category: 'Settings',
@@ -64,6 +74,56 @@ export const commandCatalog = {
     label: 'Reopen closed tab',
     category: 'Tabs',
     keywords: 'restore last closed repository tab',
+  },
+  'tabs.select1': {
+    label: 'Switch to tab 1',
+    category: 'Tabs',
+    keywords: 'select first repository tab 1',
+  },
+  'tabs.select2': {
+    label: 'Switch to tab 2',
+    category: 'Tabs',
+    keywords: 'select second repository tab 2',
+  },
+  'tabs.select3': {
+    label: 'Switch to tab 3',
+    category: 'Tabs',
+    keywords: 'select third repository tab 3',
+  },
+  'tabs.select4': {
+    label: 'Switch to tab 4',
+    category: 'Tabs',
+    keywords: 'select fourth repository tab 4',
+  },
+  'tabs.select5': {
+    label: 'Switch to tab 5',
+    category: 'Tabs',
+    keywords: 'select fifth repository tab 5',
+  },
+  'tabs.select6': {
+    label: 'Switch to tab 6',
+    category: 'Tabs',
+    keywords: 'select sixth repository tab 6',
+  },
+  'tabs.select7': {
+    label: 'Switch to tab 7',
+    category: 'Tabs',
+    keywords: 'select seventh repository tab 7',
+  },
+  'tabs.select8': {
+    label: 'Switch to tab 8',
+    category: 'Tabs',
+    keywords: 'select eighth repository tab 8',
+  },
+  'tabs.select9': {
+    label: 'Switch to tab 9',
+    category: 'Tabs',
+    keywords: 'select ninth repository tab 9',
+  },
+  'repository.openExternalEditor': {
+    label: 'Open in external editor',
+    category: 'Repository',
+    keywords: 'code editor ide open folder external',
   },
   'repository.open': {
     label: 'Open repository',
@@ -190,6 +250,15 @@ export const defaultBindings: Bindings = {
   'tabs.next': 'Ctrl+Tab',
   'tabs.previous': 'Ctrl+Shift+Tab',
   'tabs.reopen': 'Mod+Shift+T',
+  'tabs.select1': 'Mod+1',
+  'tabs.select2': 'Mod+2',
+  'tabs.select3': 'Mod+3',
+  'tabs.select4': 'Mod+4',
+  'tabs.select5': 'Mod+5',
+  'tabs.select6': 'Mod+6',
+  'tabs.select7': 'Mod+7',
+  'tabs.select8': 'Mod+8',
+  'tabs.select9': 'Mod+9',
 };
 export const emptyKeymap = JSON.stringify({ version: 1, bindings: {} }, null, 2);
 const modifiers = ['Mod', 'Ctrl', 'Alt', 'Shift', 'Meta'];

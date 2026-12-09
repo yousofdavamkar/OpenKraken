@@ -98,3 +98,26 @@ test('an external change is not overwritten and leaves session tabs usable', asy
   expect(names(state)).toEqual(['one', 'two']);
   expect(await readFile(file, 'utf8')).toBe(external);
 });
+
+test('reordering tabs persists the new order, preserves the active tab, and ignores unknown ids', async () => {
+  profile = await mkdtemp(join(tmpdir(), 'ok-repository-tabs-reorder-'));
+  const store = new RepositoryTabStore(profile);
+  await store.opened('/work/alpha');
+  await store.opened('/work/beta');
+  await store.opened('/work/gamma');
+  // Active is gamma. Reorder to [gamma, alpha, beta] with an unknown id and duplicate id mixed in.
+  const state = await store.reorder([
+    repositoryIdOf('/work/gamma'),
+    'f'.repeat(64),
+    repositoryIdOf('/work/alpha'),
+    repositoryIdOf('/work/gamma'),
+  ]);
+  expect(names(state)).toEqual(['gamma', 'alpha', 'beta']);
+  expect(state.active).toBe(repositoryIdOf('/work/gamma'));
+  expect(state.warning).toBeNull();
+  await store.idle();
+
+  const restored = await new RepositoryTabStore(profile).read();
+  expect(names(restored)).toEqual(['gamma', 'alpha', 'beta']);
+  expect(restored.active).toBe(repositoryIdOf('/work/gamma'));
+});

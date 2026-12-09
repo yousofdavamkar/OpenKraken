@@ -143,6 +143,31 @@ export class RepositoryTabStore {
       return this.persist(paths, active);
     });
   }
+  /** Reorders existing tabs by repository id, preserving the active tab and never adding paths. */
+  reorder(order: string[]) {
+    return this.enqueue(async () => {
+      if (this.paths.length < 2) return this.snapshot();
+      const byId = new Map(this.paths.map((path) => [repositoryIdOf(path), path]));
+      const seen = new Set<string>();
+      const paths: string[] = [];
+      for (const id of order) {
+        if (seen.has(id)) continue;
+        const path = byId.get(id);
+        if (path !== undefined) {
+          seen.add(id);
+          paths.push(path);
+        }
+      }
+      for (const path of this.paths) {
+        const id = repositoryIdOf(path);
+        if (!seen.has(id)) paths.push(path);
+      }
+      if (paths.every((path, i) => path === this.paths[i])) return this.snapshot();
+      const activePath = this.active === null ? null : (this.paths[this.active] ?? null);
+      const active = activePath === null ? null : paths.indexOf(activePath);
+      return this.persist(paths, active !== null && active >= 0 ? active : null);
+    });
+  }
   idle() {
     return this.writes.catch(() => {});
   }

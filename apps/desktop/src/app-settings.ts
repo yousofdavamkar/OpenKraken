@@ -5,7 +5,20 @@ import { z } from 'zod';
 import {
   commandUsageSchema,
   appearanceSettingsSchema,
+  externalToolsSettingsSchema,
+  maxRepoPreferencesEntries,
+  repoPreferencesEntrySchema,
+  repoPreferencesMapSchema,
+  userPreferencesSettingsSchema,
   type AppearanceSettings,
+  type AutoFetchInterval,
+  type ExternalDiffSelection,
+  type ExternalEditorSelection,
+  type ExternalToolsSettings,
+  type RepoPreferencesEntry,
+  type RepoPreferencesMap,
+  type UserPreferencesSettings,
+  type UserPreferencesState,
   type UserTheme,
   emptyKeymap,
   parseKeymap,
@@ -25,6 +38,8 @@ const diskSchema = z
       .strict()
       .optional(),
     appearance: appearanceSettingsSchema.optional(),
+    externalTools: externalToolsSettingsSchema.optional(),
+    preferences: userPreferencesSettingsSchema.optional(),
   })
   .strict();
 const halfLife = 14 * 24 * 60 * 60 * 1000;
@@ -32,6 +47,19 @@ const halfLife = 14 * 24 * 60 * 60 * 1000;
 const maxSettingsBytes = 256 * 1024;
 export class AppSettings {
   private appearance: AppearanceSettings = { revision: 0, mode: 'dark', custom: null };
+  private externalTools: ExternalToolsSettings = {
+    revision: 0,
+    editor: { kind: 'auto' },
+    diff: { kind: 'auto' },
+  };
+  private externalToolsSaved = false;
+  private preferences: UserPreferencesSettings = {
+    revision: 0,
+    reopenLastTabOnLaunch: false,
+    autoFetchInterval: 0,
+    repoPreferences: {},
+  };
+  private preferencesInitialized = false;
   private file: string;
   private source: string | null = null;
   private state: CommandPreferences = {
@@ -68,6 +96,14 @@ export class AppSettings {
         for (const id of Object.keys(disk.commands?.usage ?? {}) as CommandId[])
           if (disk.commands!.usage[id]!.time > Date.now() + 300000) delete disk.commands!.usage[id];
         this.appearance = disk.appearance ?? this.appearance;
+        if (disk.externalTools) {
+          this.externalTools = disk.externalTools;
+          this.externalToolsSaved = true;
+        }
+        if (disk.preferences) {
+          this.preferences = disk.preferences;
+          this.preferencesInitialized = true;
+        }
         this.state = {
           ...this.state,
           ...disk.commands,
@@ -79,6 +115,7 @@ export class AppSettings {
       }
     } catch {
       this.state = { ...this.state, initialized: true, warning: 'unreadable' };
+      this.preferencesInitialized = true;
     }
   }
   private enqueue<T>(work: () => Promise<T>) {
@@ -113,14 +150,157 @@ export class AppSettings {
       return { ...this.appearance, warning: this.state.warning };
     });
   }
+  async readExternalTools() {
+    await this.read();
+    return { ...structuredClone(this.externalTools), warning: this.state.warning };
+  }
+  saveExternalTools(
+    editor: ExternalEditorSelection,
+    diff: ExternalDiffSelection,
+    revision: number,
+  ) {
+    return this.enqueue(async () => {
+      if (revision !== this.externalTools.revision)
+        throw new Error('External tools settings changed. Reopen the dialog before saving.');
+      const externalTools = externalToolsSettingsSchema.parse({
+        revision: revision + 1,
+        editor,
+        diff,
+      });
+      await this.persist(this.state, {
+        externalTools,
+        saveExternalTools: true,
+        repair: true,
+        initializeCommands: false,
+      });
+      return { ...structuredClone(this.externalTools), warning: this.state.warning };
+    });
+  }
+  async readPreferences(): Promise<UserPreferencesState> {
+    await this.read();
+    return {
+      ...structuredClone(this.preferences),
+      initialized: this.preferencesInitialized,
+      warning: this.state.warning,
+    };
+  }
+  migratePreferences(input: {
+    reopenLastTabOnLaunch?: boolean;
+    autoFetchInterval?: AutoFetchInterval;
+    repoPreferences: RepoPreferencesMap;
+  }): Promise<UserPreferencesState> {
+    return this.enqueue(async () => {
+      if (this.preferencesInitialized || this.state.warning) {
+        return {
+          ...structuredClone(this.preferences),
+          initialized: this.preferencesInitialized,
+          warning: this.state.warning,
+        };
+      }
+      const cleanRepoPrefs = repoPreferencesMapSchema.parse(input.repoPreferences);
+      const preferences = userPreferencesSettingsSchema.parse({
+        revision: this.preferences.revision,
+        reopenLastTabOnLaunch: input.reopenLastTabOnLaunch ?? false,
+        autoFetchInterval: input.autoFetchInterval ?? 0,
+        repoPreferences: cleanRepoPrefs,
+      });
+      await this.persist(this.state, {
+        preferences,
+        initializePreferences: true,
+        initializeCommands: false,
+      });
+      return {
+        ...structuredClone(this.preferences),
+        initialized: this.preferencesInitialized,
+        warning: this.state.warning,
+      };
+    });
+  }
+  savePreferences(
+    reopenLastTabOnLaunch: boolean,
+    autoFetchInterval: AutoFetchInterval,
+    revision: number,
+  ): Promise<UserPreferencesState> {
+    return this.enqueue(async () => {
+      if (revision !== this.preferences.revision)
+        throw new Error('Preferences changed. Reopen the dialog before saving.');
+      const preferences = userPreferencesSettingsSchema.parse({
+        ...this.preferences,
+        revision: revision + 1,
+        reopenLastTabOnLaunch,
+        autoFetchInterval,
+      });
+      await this.persist(this.state, {
+        preferences,
+        initializePreferences: true,
+        repair: true,
+        initializeCommands: false,
+      });
+      return {
+        ...structuredClone(this.preferences),
+        initialized: this.preferencesInitialized,
+        warning: this.state.warning,
+      };
+    });
+  }
+  saveRepoPreferences(repoId: string, patch: RepoPreferencesEntry): Promise<UserPreferencesState> {
+    return this.enqueue(async () => {
+      if (!/^[0-9a-f]{64}$/.test(repoId)) throw new Error('Invalid repository identifier.');
+      const cleanPatch = repoPreferencesEntrySchema.parse(patch);
+      const nextMap: RepoPreferencesMap = structuredClone(this.preferences.repoPreferences);
+      const existing: RepoPreferencesEntry = { ...(nextMap[repoId] ?? {}) };
+      if (cleanPatch.autoFetchInterval !== undefined)
+        existing.autoFetchInterval = cleanPatch.autoFetchInterval;
+      if (cleanPatch.historyColumns === null) delete existing.historyColumns;
+      else if (cleanPatch.historyColumns !== undefined)
+        existing.historyColumns = cleanPatch.historyColumns;
+      if (existing.autoFetchInterval === undefined && existing.historyColumns === undefined) {
+        delete nextMap[repoId];
+      } else {
+        delete nextMap[repoId];
+        nextMap[repoId] = existing;
+        const keys = Object.keys(nextMap);
+        while (keys.length > maxRepoPreferencesEntries) {
+          const oldest = keys.shift()!;
+          delete nextMap[oldest];
+        }
+      }
+      const preferences = userPreferencesSettingsSchema.parse({
+        ...this.preferences,
+        revision: this.preferences.revision + 1,
+        repoPreferences: nextMap,
+      });
+      await this.persist(this.state, {
+        preferences,
+        initializePreferences: true,
+        repair: false,
+        initializeCommands: false,
+      });
+      return {
+        ...structuredClone(this.preferences),
+        initialized: this.preferencesInitialized,
+        warning: this.state.warning,
+      };
+    });
+  }
   idle() {
     return this.writes.catch(() => {});
   }
   private async persist(
     next: CommandPreferences,
-    { repair = false, appearance = this.appearance, initializeCommands = true } = {},
+    {
+      repair = false,
+      appearance = this.appearance,
+      externalTools = this.externalTools,
+      saveExternalTools = false,
+      preferences = this.preferences,
+      initializePreferences = false,
+      initializeCommands = true,
+    } = {},
   ) {
     const initialized = initializeCommands || next.initialized;
+    const keepExternalTools = saveExternalTools || this.externalToolsSaved;
+    const keepPreferences = initializePreferences || this.preferencesInitialized;
     if (this.state.warning === 'unreadable' || (this.state.warning === 'corrupt' && !repair))
       throw new Error('Settings could not be read. Repair the settings before saving changes.');
     if ((await this.readSource()) !== this.source)
@@ -132,6 +312,8 @@ export class AppSettings {
           ? { revision: next.revision, keymap: next.keymap, usage: next.usage }
           : undefined,
         appearance,
+        ...(keepExternalTools ? { externalTools } : {}),
+        ...(keepPreferences ? { preferences } : {}),
       }),
       null,
       2,
@@ -157,6 +339,10 @@ export class AppSettings {
       this.source = raw;
       this.state = { ...next, initialized, warning: null };
       this.appearance = appearance;
+      this.externalTools = externalTools;
+      this.externalToolsSaved = keepExternalTools;
+      this.preferences = preferences;
+      this.preferencesInitialized = keepPreferences;
     } finally {
       await rm(temporary, { force: true });
     }

@@ -28,4 +28,7 @@ test('default tab shortcuts are valid on both platforms and avoid the native clo
   expect(() =>
     parseKeymap(JSON.stringify({ version: 1, bindings: { 'tabs.reopen': 'Ctrl+Tab' } })),
   ).toThrow(/conflict/);
+  for (let i = 1; i <= 9; i++) {
+    expect(bindingFor({}, `tabs.select${i}` as keyof typeof defaultBindings)).toBe(`Mod+${i}`);
+  }
 });

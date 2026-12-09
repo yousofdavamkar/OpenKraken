@@ -130,3 +130,53 @@ test('open-url delivery survives renderer reload and unavailable targets fail wi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('CLI local directory arguments route through explicit review on cold start and second-instance', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'openkraken-cli-launch-'));
+  const coldRepo = createFixture(join(root, 'cli cold repo'));
+  const secondRepo = createFixture(join(root, 'cli second repo'));
+  const profile = join(root, 'profile');
+  const baseArgs = [resolve('apps/desktop'), `--user-data-dir=${profile}`];
+  const app = await electron.launch({
+    args: [...baseArgs, coldRepo],
+  });
+  try {
+    const page = await app.firstWindow();
+    // Cold-start CLI directory waits for consent rather than silently opening Git.
+    await expect(
+      page.getByRole('heading', { name: 'A clear view of your history.' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Review repository link', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Open linked repository', exact: true });
+    await expect(dialog).toContainText(coldRepo);
+    await dialog.getByRole('button', { name: 'Open repository', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'cli cold repo', exact: true })).toBeVisible();
+
+    // Second-instance with `.` resolves safely against the caller's working directory.
+    await app.evaluate(
+      ({ app }, { commandLine, workingDirectory }) => {
+        app.emit('second-instance', {} as Electron.Event, commandLine, workingDirectory);
+      },
+      { commandLine: [app.process().spawnfile, ...baseArgs, '.'], workingDirectory: secondRepo },
+    );
+    await page.getByRole('button', { name: 'Review repository link', exact: true }).click();
+    await expect(dialog).toContainText(secondRepo);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Review repository link' })).toHaveCount(0);
+
+    // Second-instance traversal argument is rejected without creating a proposal.
+    await app.evaluate(
+      ({ app }, { commandLine, workingDirectory }) => {
+        app.emit('second-instance', {} as Electron.Event, commandLine, workingDirectory);
+      },
+      {
+        commandLine: [app.process().spawnfile, ...baseArgs, '../escaped'],
+        workingDirectory: secondRepo,
+      },
+    );
+    await expect(page.getByRole('button', { name: 'Review repository link' })).toHaveCount(0);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

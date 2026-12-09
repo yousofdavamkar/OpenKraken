@@ -1,9 +1,22 @@
-import { useEffect, useState } from 'react';
-import type { RepositoryTab, RepositoryTabsState } from '@openkraken/ipc-contract';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import type { CommandId, RepositoryTab, RepositoryTabsState } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
 import { useRepository } from './store.js';
+import { initializeUserPreferences } from './user-preferences.js';
 
 const maxClosed = 16;
+const directSelectCommands = [
+  'tabs.select1',
+  'tabs.select2',
+  'tabs.select3',
+  'tabs.select4',
+  'tabs.select5',
+  'tabs.select6',
+  'tabs.select7',
+  'tabs.select8',
+  'tabs.select9',
+] as const satisfies readonly CommandId[];
+
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 const warnings: Record<NonNullable<RepositoryTabsState['warning']>, string> = {
   unreadable: 'Saved tabs could not be read. Tabs from this session will not be restored.',
@@ -17,23 +30,32 @@ const warnings: Record<NonNullable<RepositoryTabsState['warning']>, string> = {
  * repository by id only, so the renderer never supplies a path.
  */
 export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () => void }) {
-  const { snapshot, run } = useRepository();
+  const { snapshot, switchTab, evictTab } = useRepository();
   const [tabs, setTabs] = useState<RepositoryTab[]>([]);
   const [warning, setWarning] = useState<RepositoryTabsState['warning']>(null);
   // Tabs closed in this session, most recent last, for Reopen closed tab.
   const [closed, setClosed] = useState<RepositoryTab[]>([]);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const suppressClickRef = useRef(false);
   const active = snapshot?.repository.id;
   const activePath = snapshot?.repository.path;
+
   const select = (repoId: string) => {
-    if (repoId === useRepository.getState().snapshot?.repository.id) return;
-    if (useRepository.getState().busy) return;
-    void run({ id: crypto.randomUUID(), method: 'reopenRepository', repoId });
+    const state = useRepository.getState();
+    if (repoId === state.snapshot?.repository.id) return;
+    if (state.busy && !state.syncing) return;
+    void switchTab(repoId);
   };
+
   useEffect(() => {
     let current = true;
-    void window.openkraken
-      .request({ id: crypto.randomUUID(), method: 'repositoryTabsRead' })
-      .then((result) => {
+    void Promise.all([
+      window.openkraken.request({ id: crypto.randomUUID(), method: 'repositoryTabsRead' }),
+      initializeUserPreferences(),
+    ])
+      .then(([result, preferences]) => {
         if (!current || result.kind !== 'repositoryTabs') return;
         const { state } = result;
         setWarning(state.warning);
@@ -41,7 +63,16 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
           ...state.tabs,
           ...opened.filter((tab) => !state.tabs.some((saved) => saved.repoId === tab.repoId)),
         ]);
-        // Saved tabs are listed but not opened: a click reopens one (ADR 0134).
+        // Default off: saved tabs wait for explicit selection unless the user opted in.
+        if (
+          preferences.reopenLastTabOnLaunch &&
+          state.active &&
+          state.tabs.some((tab) => tab.repoId === state.active) &&
+          !useRepository.getState().snapshot &&
+          !useRepository.getState().busy
+        ) {
+          void useRepository.getState().switchTab(state.active);
+        }
       })
       .catch(() => {
         if (current) setWarning('unreadable');
@@ -50,12 +81,14 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
       current = false;
     };
   }, []);
+
   useEffect(() => {
     if (!active) return;
     document
       .querySelector(`.repo-tab-select[aria-current="page"]`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active, tabs]);
+
   useEffect(() => {
     if (!active || !activePath) return;
     setTabs((current) =>
@@ -64,9 +97,11 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
         : [...current, { repoId: active, name: nameOf(activePath), path: activePath }],
     );
   }, [active, activePath]);
+
   const close = async (repoId: string) => {
     const index = tabs.findIndex((tab) => tab.repoId === repoId);
     if (index < 0) return;
+    evictTab(repoId);
     const remaining = tabs.filter((tab) => tab.repoId !== repoId);
     setTabs(remaining);
     setClosed((current) =>
@@ -87,6 +122,87 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
       setWarning('unsaved');
     }
   };
+
+  const reorder = async (sourceId: string, targetId: string) => {
+    if (sourceId === targetId) return;
+    const from = tabs.findIndex((tab) => tab.repoId === sourceId);
+    const to = tabs.findIndex((tab) => tab.repoId === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    const reordered = [...tabs];
+    const [moved] = reordered.splice(from, 1);
+    reordered.splice(to, 0, moved!);
+    setTabs(reordered);
+    try {
+      const result = await window.openkraken.request({
+        id: crypto.randomUUID(),
+        method: 'repositoryTabReorder',
+        order: reordered.map((tab) => tab.repoId),
+      });
+      if (result.kind === 'repositoryTabs') setWarning(result.state.warning);
+    } catch {
+      setWarning('unsaved');
+    }
+  };
+
+  const startPointerDrag = (sourceId: string, startEvent: ReactPointerEvent<HTMLElement>) => {
+    if (busy || tabs.length < 2 || startEvent.button !== 0) return;
+    if (startEvent.target instanceof HTMLElement && startEvent.target.closest('.repo-tab-close'))
+      return;
+    const startX = startEvent.clientX;
+    const startY = startEvent.clientY;
+    let activeDrag = false;
+    let currentTarget: string | null = null;
+
+    const hitTab = (clientX: number): string | null => {
+      const strip = navRef.current;
+      if (!strip) return null;
+      const items = [...strip.querySelectorAll<HTMLElement>('[data-repo-id]')];
+      for (const item of items) {
+        const rect = item.getBoundingClientRect();
+        if (clientX >= rect.left && clientX <= rect.right) return item.dataset.repoId ?? null;
+      }
+      if (!items.length) return null;
+      const first = items[0]!;
+      const last = items.at(-1)!;
+      if (clientX < first.getBoundingClientRect().left) return first.dataset.repoId ?? null;
+      if (clientX > last.getBoundingClientRect().right) return last.dataset.repoId ?? null;
+      return null;
+    };
+
+    const onMove = (event: PointerEvent) => {
+      if (!activeDrag) {
+        if (Math.hypot(event.clientX - startX, event.clientY - startY) < 6) return;
+        activeDrag = true;
+        setDraggingId(sourceId);
+      }
+      const target = hitTab(event.clientX);
+      currentTarget = target && target !== sourceId ? target : null;
+      setDropTargetId(currentTarget);
+    };
+
+    const finish = (commit: boolean) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      setDraggingId(null);
+      setDropTargetId(null);
+      if (activeDrag) {
+        suppressClickRef.current = true;
+        queueMicrotask(() => {
+          suppressClickRef.current = false;
+        });
+        if (commit && currentTarget && currentTarget !== sourceId)
+          void reorder(sourceId, currentTarget);
+      }
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  };
+
   const activeIndex = tabs.findIndex((tab) => tab.repoId === active);
   const cycle = (step: number) => {
     if (tabs.length < 2) return;
@@ -102,8 +218,9 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
     );
     select(tab.repoId);
   };
+
   return (
-    <nav className="repo-tabs" aria-label="Repository tabs">
+    <nav ref={navRef} className="repo-tabs" aria-label="Repository tabs">
       {/* Keyboard and palette targets for the tab commands; they are not tab stops. */}
       <span hidden>
         <CommandButton
@@ -138,19 +255,44 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
         >
           Reopen closed tab
         </CommandButton>
+        {directSelectCommands.map((command, index) => (
+          <CommandButton
+            key={command}
+            command={command}
+            tabIndex={-1}
+            disabled={busy || index >= tabs.length}
+            onClick={() => {
+              const target = tabs[index];
+              if (target) select(target.repoId);
+            }}
+          >
+            Switch to tab {index + 1}
+          </CommandButton>
+        ))}
       </span>
       {tabs.length === 0 && <span className="repo-tab active">New Tab</span>}
       {tabs.map((tab) => {
         const current = tab.repoId === active;
+        const dragging = tab.repoId === draggingId;
+        const dropTarget = tab.repoId === dropTargetId && draggingId !== tab.repoId;
         return (
-          <span key={tab.repoId} className={`repo-tab${current ? ' active' : ''}`} title={tab.path}>
+          <span
+            key={tab.repoId}
+            data-repo-id={tab.repoId}
+            className={`repo-tab${current ? ' active' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+            title={tab.path}
+            onPointerDown={(event) => startPointerDrag(tab.repoId, event)}
+          >
             <button
               type="button"
               className="repo-tab-select"
               aria-current={current ? 'page' : undefined}
               aria-label={`Repository tab ${tab.name}`}
               disabled={busy && !current}
-              onClick={() => select(tab.repoId)}
+              onClick={() => {
+                if (suppressClickRef.current) return;
+                select(tab.repoId);
+              }}
             >
               <span className="repo-tab-icon" aria-hidden="true" />
               {tab.name}
