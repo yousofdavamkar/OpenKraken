@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProviderAccounts, Request } from '@openkraken/ipc-contract';
 import { GitLabSignIn } from './gitlab-sign-in.js';
 import { GitHubSignIn } from './github-sign-in.js';
+import { BitbucketSignIn } from './bitbucket-sign-in.js';
 type ProviderRequest = Extract<
   Request,
   { method: 'providerAccounts' | 'providerConnect' | 'providerDisconnect' | 'providerVerify' }
@@ -19,7 +20,9 @@ function AccountsDialog({ close }: { close: () => void }) {
   const active = useRef<string | undefined>(undefined);
   const alive = useRef(true);
   const [state, setState] = useState<ProviderAccounts>();
-  const [provider, setProvider] = useState<'github' | 'gitlab' | 'bitbucket'>('github');
+  const [provider, setProvider] = useState<'github' | 'gitlab' | 'bitbucket' | 'bitbucket-dc'>(
+    'github',
+  );
   const [origin, setOrigin] = useState('https://github.com');
   const [pending, setPending] = useState(false);
   const [deviceBusy, setDeviceBusy] = useState(false);
@@ -60,7 +63,10 @@ function AccountsDialog({ close }: { close: () => void }) {
       }}
     >
       <h2>Provider accounts</h2>
-      <p>Connect GitHub, GitHub Enterprise, GitLab, or Bitbucket Cloud to your local app.</p>
+      <p>
+        Connect GitHub, GitHub Enterprise, GitLab, Bitbucket Cloud, or Bitbucket Data Center to your
+        local app.
+      </p>
       {state && !state.keychainAvailable && (
         <p role="status">Unlock or enable your operating-system keychain to connect a provider.</p>
       )}
@@ -68,23 +74,25 @@ function AccountsDialog({ close }: { close: () => void }) {
         <section key={account.id} className="remote-entry">
           <strong>{account.login}</strong>
           <p>
-            {account.provider === 'bitbucket'
-              ? 'Bitbucket Cloud'
-              : account.provider === 'gitlab'
-                ? 'GitLab'
-                : 'GitHub'}{' '}
+            {account.provider === 'bitbucket-dc'
+              ? 'Bitbucket Data Center'
+              : account.provider === 'bitbucket'
+                ? 'Bitbucket Cloud'
+                : account.provider === 'gitlab'
+                  ? 'GitLab'
+                  : 'GitHub'}{' '}
             · {account.origin}
           </p>
-          {account.provider !== 'bitbucket' && (
+          {account.provider !== 'bitbucket' && account.provider !== 'bitbucket-dc' && (
             <CreateRemoteRepository
               key={account.login}
               account={account}
               disabled={!state.keychainAvailable || pending || deviceBusy}
             />
           )}
-          {account.provider !== 'bitbucket' && <SavedIssueDrafts account={account} />}
-          {account.provider !== 'bitbucket' && <SavedPullDrafts account={account} />}
-          {account.provider !== 'bitbucket' && <SavedMergeDrafts account={account} />}
+          {account.provider !== 'bitbucket-dc' && <SavedIssueDrafts account={account} />}
+          <SavedPullDrafts account={account} />
+          <SavedMergeDrafts account={account} />
           {account.provider === 'github' && <SavedReviewDrafts scope={{ accountId: account.id }} />}
           <button
             disabled={pending || deviceBusy}
@@ -121,18 +129,22 @@ function AccountsDialog({ close }: { close: () => void }) {
           disabled={pending || deviceBusy}
           onChange={(event) => {
             const selected =
-              event.target.value === 'bitbucket'
-                ? 'bitbucket'
-                : event.target.value === 'gitlab'
-                  ? 'gitlab'
-                  : 'github';
+              event.target.value === 'bitbucket-dc'
+                ? 'bitbucket-dc'
+                : event.target.value === 'bitbucket'
+                  ? 'bitbucket'
+                  : event.target.value === 'gitlab'
+                    ? 'gitlab'
+                    : 'github';
             setProvider(selected);
             setOrigin(
-              selected === 'bitbucket'
-                ? 'https://bitbucket.org'
-                : selected === 'gitlab'
-                  ? 'https://gitlab.com'
-                  : 'https://github.com',
+              selected === 'bitbucket-dc'
+                ? 'https://'
+                : selected === 'bitbucket'
+                  ? 'https://bitbucket.org'
+                  : selected === 'gitlab'
+                    ? 'https://gitlab.com'
+                    : 'https://github.com',
             );
             if (token.current) token.current.value = '';
             setError(undefined);
@@ -141,6 +153,7 @@ function AccountsDialog({ close }: { close: () => void }) {
           <option value="github">GitHub / GitHub Enterprise</option>
           <option value="gitlab">GitLab / Self-Managed</option>
           <option value="bitbucket">Bitbucket Cloud</option>
+          <option value="bitbucket-dc">Bitbucket Data Center / Server</option>
         </select>
       </label>
       <label>
@@ -175,6 +188,15 @@ function AccountsDialog({ close }: { close: () => void }) {
             setError(undefined);
           }}
         />
+      ) : provider === 'bitbucket' ? (
+        <BitbucketSignIn
+          enabled={!!state?.keychainAvailable && !pending}
+          onBusy={setDeviceBusy}
+          onConnected={(state) => {
+            setState(state);
+            setError(undefined);
+          }}
+        />
       ) : null}
       <form
         id="provider-token-form"
@@ -190,7 +212,11 @@ function AccountsDialog({ close }: { close: () => void }) {
         }}
       >
         <label>
-          {provider === 'bitbucket' ? 'API token' : 'Personal access token'}
+          {provider === 'bitbucket-dc'
+            ? 'HTTP access token'
+            : provider === 'bitbucket'
+              ? 'API token'
+              : 'Personal access token'}
           <input
             ref={token}
             type="password"
@@ -204,8 +230,15 @@ function AccountsDialog({ close }: { close: () => void }) {
         {provider === 'bitbucket' && (
           <p>
             Use a scoped API token with read:user:bitbucket, read:workspace:bitbucket and
-            read:repository:bitbucket. Pull-request browsing also requires
-            read:pullrequest:bitbucket. Pushing also requires write:repository:bitbucket.
+            read:repository:bitbucket. Pull-request and issue collaboration also requires
+            read:pullrequest:bitbucket, write:pullrequest:bitbucket and issue scopes. Pushing also
+            requires write:repository:bitbucket.
+          </p>
+        )}
+        {provider === 'bitbucket-dc' && (
+          <p>
+            Enter your self-hosted Bitbucket Data Center HTTPS origin and an HTTP access token
+            created in your account settings.
           </p>
         )}
         <p>

@@ -2,6 +2,7 @@ import { BitbucketWorkspaces } from './bitbucket-workspaces.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import type {
+  ProviderBitbucketDcProject,
   ProviderBitbucketWorkspace,
   ProviderAccount,
   ProviderAccounts,
@@ -11,10 +12,12 @@ import type {
 function RepositoryPages({
   accountId,
   workspace,
+  dcProjectKey,
   onSelect,
 }: {
   accountId: string;
   workspace?: ProviderBitbucketWorkspace;
+  dcProjectKey?: string;
   onSelect: (repository: ProviderRepository) => void;
 }) {
   const [repositories, setRepositories] = useState<ProviderRepository[]>([]);
@@ -37,7 +40,14 @@ function RepositoryPages({
       .request(
         workspace
           ? { id, method: 'providerBitbucketRepositories', accountId, options: { workspace, page } }
-          : { id, method: 'providerRepositories', accountId, page },
+          : dcProjectKey
+            ? {
+                id,
+                method: 'providerBitbucketDcRepositories',
+                accountId,
+                options: { projectKey: dcProjectKey, page },
+              }
+            : { id, method: 'providerRepositories', accountId, page },
       )
       .then((result) => {
         if (!alive) return;
@@ -62,7 +72,7 @@ function RepositoryPages({
       alive = false;
       void window.openkraken.cancel(id);
     };
-  }, [accountId, workspace, page, attempt]);
+  }, [accountId, workspace, dcProjectKey, page, attempt]);
   const search = query.trim().toLocaleLowerCase();
   const visible = repositories.filter((repo) =>
     `${repo.owner}/${repo.name} ${repo.description}`.toLocaleLowerCase().includes(search),
@@ -219,6 +229,82 @@ function BitbucketRepositories({
     <BitbucketWorkspaces accountId={accountId} onSelect={setWorkspace} />
   );
 }
+function BitbucketDcRepositories({
+  accountId,
+  onSelect,
+}: {
+  accountId: string;
+  onSelect: (repository: ProviderRepository) => void;
+}) {
+  const [projects, setProjects] = useState<ProviderBitbucketDcProject[]>([]);
+  const [projectKey, setProjectKey] = useState('');
+  const [page, setPage] = useState(1);
+  const [nextPage, setNextPage] = useState<number | null>(null);
+  const [pending, setPending] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const id = crypto.randomUUID();
+    let alive = true;
+    setPending(true);
+    setError('');
+    void window.openkraken
+      .request({ id, method: 'providerBitbucketDcProjects', accountId, page })
+      .then((result) => {
+        if (!alive) return;
+        if (result.kind === 'providerBitbucketDcProjects') {
+          setProjects((current) => {
+            const unique = new Map(
+              (page === 1 ? [] : current).map((project) => [project.key, project]),
+            );
+            for (const project of result.page.projects) unique.set(project.key, project);
+            return [...unique.values()];
+          });
+          setNextPage(result.page.nextPage);
+        } else if (result.kind === 'error') setError(result.message);
+      })
+      .catch(() => {
+        if (alive) setError('Projects could not be loaded.');
+      })
+      .finally(() => {
+        if (alive) setPending(false);
+      });
+    return () => {
+      alive = false;
+      void window.openkraken.cancel(id);
+    };
+  }, [accountId, page]);
+  return (
+    <>
+      <label>
+        Project filter
+        <select
+          aria-label="Project filter"
+          value={projectKey}
+          onChange={(event) => setProjectKey(event.target.value)}
+        >
+          <option value="">All accessible repositories</option>
+          {projects.map((project) => (
+            <option key={project.key} value={project.key}>
+              {project.key} · {project.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {nextPage !== null && (
+        <button type="button" disabled={pending} onClick={() => setPage(nextPage)}>
+          Load more projects
+        </button>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <RepositoryPages
+        key={projectKey || 'all'}
+        accountId={accountId}
+        dcProjectKey={projectKey || undefined}
+        onSelect={onSelect}
+      />
+    </>
+  );
+}
 export function ProviderRepositoryPicker({
   onSelect,
   collaboration,
@@ -228,6 +314,7 @@ export function ProviderRepositoryPicker({
     accountId: string,
     repository: ProviderRepository,
     provider: ProviderAccount['provider'],
+    providerUserId?: string,
   ) => void;
   collaboration?: 'pulls' | 'issues';
 }) {
@@ -247,10 +334,10 @@ export function ProviderRepositoryPicker({
         if (result.kind === 'providerAccounts') {
           setUnavailable(
             collaboration === 'issues' &&
-              result.state.accounts.some((account) => account.provider === 'bitbucket'),
+              result.state.accounts.some((account) => account.provider === 'bitbucket-dc'),
           );
           const accounts = result.state.accounts.filter(
-            (account) => collaboration !== 'issues' || account.provider !== 'bitbucket',
+            (account) => collaboration !== 'issues' || account.provider !== 'bitbucket-dc',
           );
           setState({ ...result.state, accounts });
           setAccountId(accounts[0]?.id ?? '');
@@ -264,13 +351,18 @@ export function ProviderRepositoryPicker({
       void window.openkraken.cancel(id);
     };
   }, [attempt, collaboration]);
+  const selectedProvider = state?.accounts.find((account) => account.id === accountId)?.provider;
   const Pages =
-    state?.accounts.find((account) => account.id === accountId)?.provider === 'bitbucket'
+    selectedProvider === 'bitbucket'
       ? BitbucketRepositories
-      : RepositoryPages;
+      : selectedProvider === 'bitbucket-dc'
+        ? BitbucketDcRepositories
+        : RepositoryPages;
   return (
     <section className="provider-picker" aria-label="Browse provider repositories">
-      {unavailable && <p>Bitbucket issues are not available yet.</p>}
+      {unavailable && (
+        <p>Bitbucket Data Center issues are managed in Jira and are not available here.</p>
+      )}
       {!state && !error && <p>Loading accounts…</p>}
       {error && (
         <p role="alert">
@@ -286,7 +378,7 @@ export function ProviderRepositoryPicker({
       {state?.accounts.length === 0 && (
         <p>
           {collaboration === 'issues'
-            ? 'Connect a GitHub or GitLab account in Provider accounts to browse collaboration.'
+            ? 'Connect a GitHub, GitLab, or Bitbucket Cloud account in Provider accounts to browse issues.'
             : 'Connect an account in Provider accounts to browse its repositories.'}
         </p>
       )}
@@ -313,7 +405,14 @@ export function ProviderRepositoryPicker({
           accountId={accountId}
           onSelect={(repository) => {
             const account = state.accounts.find((account) => account.id === accountId);
-            if (account) onSelect(repository.cloneUrl, accountId, repository, account.provider);
+            if (account)
+              onSelect(
+                repository.cloneUrl,
+                accountId,
+                repository,
+                account.provider,
+                account.providerUserId,
+              );
           }}
         />
       )}

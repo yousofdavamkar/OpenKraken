@@ -38,7 +38,7 @@ const providerNumericIdSchema = z.string().regex(/^[1-9][0-9]{0,19}$/);
 export const providerAccountSchema = z
   .object({
     id: z.string().regex(/^[0-9a-f]{64}$/),
-    provider: z.enum(['github', 'gitlab', 'bitbucket']),
+    provider: z.enum(['github', 'gitlab', 'bitbucket', 'bitbucket-dc']),
     origin: providerOriginSchema,
     providerUserId: z.union([providerNumericIdSchema, providerBitbucketIdSchema]),
     login: z.string().min(1).max(255),
@@ -50,7 +50,9 @@ export const providerAccountSchema = z
     (account) =>
       (account.authentication !== 'device' ||
         (account.provider === 'github' && account.origin === 'https://github.com')) &&
-      (account.authentication !== 'pkce' || account.provider === 'gitlab') &&
+      (account.authentication !== 'pkce' ||
+        account.provider === 'gitlab' ||
+        account.provider === 'bitbucket') &&
       (account.provider === 'bitbucket'
         ? account.origin === 'https://bitbucket.org' &&
           providerBitbucketIdSchema.safeParse(account.providerUserId).success
@@ -64,7 +66,7 @@ export const providerAccountsSchema = z
   .strict();
 export const providerConnectSchema = z
   .object({
-    provider: z.enum(['github', 'gitlab', 'bitbucket']),
+    provider: z.enum(['github', 'gitlab', 'bitbucket', 'bitbucket-dc']),
     origin: providerOriginSchema,
     token: z
       .string()
@@ -128,6 +130,23 @@ export const gitlabChallengeSchema = z
   .strict();
 export type GitLabStart = z.infer<typeof gitlabStartSchema>;
 export type GitLabChallenge = z.infer<typeof gitlabChallengeSchema>;
+
+export const bitbucketStartSchema = z
+  .object({
+    clientId: deviceStartSchema.shape.clientId,
+    callbackPort: gitlabStartSchema.shape.callbackPort,
+  })
+  .strict();
+export const bitbucketChallengeSchema = z
+  .object({
+    id: z.string().uuid(),
+    origin: z.literal('https://bitbucket.org'),
+    redirectUri: gitlabRedirectSchema,
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+export type BitbucketStart = z.infer<typeof bitbucketStartSchema>;
+export type BitbucketChallenge = z.infer<typeof bitbucketChallengeSchema>;
 
 // Repository paths contain literal ASCII segments, never encoded URLs or dot segments.
 export const providerRepositoryPathComponentSchema = z
@@ -202,7 +221,10 @@ export const providerRepositorySchema = z
         (!providerBitbucketIdSchema.safeParse(repo.id).success ||
           (url.origin === 'https://bitbucket.org' && !repo.owner.includes('/'))) &&
         (repo.visibility === undefined || repo.private === (repo.visibility !== 'public')) &&
-        repo.cloneUrl === `${url.origin}/${repo.owner}/${repo.name}.git`
+        (repo.cloneUrl === `${url.origin}/${repo.owner}/${repo.name}.git` ||
+          (!providerBitbucketIdSchema.safeParse(repo.id).success &&
+            !repo.owner.includes('/') &&
+            repo.cloneUrl === `${url.origin}/scm/${repo.owner}/${repo.name}.git`))
       );
     } catch {
       return false;
@@ -307,10 +329,18 @@ export const providerPullSummarySchema = z
             providerNamespaceSchema.safeParse(parts.slice(1, -4).join('/')).success &&
             providerRepositoryPathComponentSchema.safeParse(parts.at(-4)).success &&
             /^[1-9][0-9]*$/.test(parts.at(-1)!);
+          const bitbucketDc =
+            parts.length === 7 &&
+            parts[1] === 'projects' &&
+            providerRepositoryPathComponentSchema.safeParse(parts[2]).success &&
+            parts[3] === 'repos' &&
+            providerRepositoryPathComponentSchema.safeParse(parts[4]).success &&
+            parts[5] === 'pull-requests' &&
+            /^[1-9][0-9]*$/.test(parts[6]!);
           return (
             value === `${url.origin}${url.pathname}` &&
             providerOriginSchema.safeParse(url.origin).success &&
-            (github || gitlab || bitbucket)
+            (github || gitlab || bitbucket || bitbucketDc)
           );
         } catch {
           return false;
@@ -573,6 +603,7 @@ export const providerBitbucketDiffSchema = z
   .strict();
 export type ProviderBitbucketDiffOptions = z.infer<typeof providerBitbucketDiffOptionsSchema>;
 export type ProviderBitbucketDiff = z.infer<typeof providerBitbucketDiffSchema>;
+export type ProviderBitbucketRevision = z.infer<typeof providerBitbucketRevisionSchema>;
 export type ProviderBitbucketFilesOptions = z.infer<typeof providerBitbucketFilesOptionsSchema>;
 export type ProviderBitbucketFilesPage = z.infer<typeof providerBitbucketFilesPageSchema>;
 export type ProviderBitbucketFile = z.infer<typeof providerBitbucketFileSchema>;
@@ -1461,9 +1492,64 @@ export const providerGitLabIssueSummarySchema = providerGitHubIssueSummarySchema
       }),
   })
   .strict();
+export const providerBitbucketIssueStateSchema = z.enum([
+  'new',
+  'open',
+  'resolved',
+  'on hold',
+  'invalid',
+  'duplicate',
+  'wontfix',
+  'closed',
+]);
+export const providerBitbucketIssueKindSchema = z.enum(['bug', 'enhancement', 'proposal', 'task']);
+export const providerBitbucketIssuePrioritySchema = z.enum([
+  'trivial',
+  'minor',
+  'major',
+  'critical',
+  'blocker',
+]);
+export type ProviderBitbucketIssueState = z.infer<typeof providerBitbucketIssueStateSchema>;
+export type ProviderBitbucketIssueKind = z.infer<typeof providerBitbucketIssueKindSchema>;
+export type ProviderBitbucketIssuePriority = z.infer<typeof providerBitbucketIssuePrioritySchema>;
+export const providerBitbucketIssueSummarySchema = providerGitHubIssueSummarySchema
+  .extend({
+    provider: z.literal('bitbucket'),
+    repositoryId: providerBitbucketIdSchema,
+    nativeState: providerBitbucketIssueStateSchema,
+    kind: providerBitbucketIssueKindSchema.nullable(),
+    priority: providerBitbucketIssuePrioritySchema.nullable(),
+    component: z.string().min(1).max(255).nullable(),
+    version: z.string().min(1).max(255).nullable(),
+    votes: providerCountSchema.nullable(),
+    url: z
+      .string()
+      .url()
+      .max(4096)
+      .refine((value) => {
+        try {
+          const url = new URL(value),
+            parts = url.pathname.split('/');
+          return (
+            value === `${url.origin}${url.pathname}` &&
+            url.origin === 'https://bitbucket.org' &&
+            parts.length === 5 &&
+            providerRepositoryPathComponentSchema.safeParse(parts[1]).success &&
+            providerRepositoryPathComponentSchema.safeParse(parts[2]).success &&
+            parts[3] === 'issues' &&
+            /^[1-9][0-9]*$/.test(parts[4]!)
+          );
+        } catch {
+          return false;
+        }
+      }),
+  })
+  .strict();
 export const providerIssueSummarySchema = z.union([
   providerGitHubIssueSummarySchema,
   providerGitLabIssueSummarySchema,
+  providerBitbucketIssueSummarySchema,
 ]);
 export const providerIssuePageSchema = z
   .object({
@@ -1479,9 +1565,13 @@ export type ProviderIssuePage = z.infer<typeof providerIssuePageSchema>;
 export const providerGitLabIssueDetailsSchema = providerGitLabIssueSummarySchema
   .extend({ body: z.string().max(262144) })
   .strict();
+export const providerBitbucketIssueDetailsSchema = providerBitbucketIssueSummarySchema
+  .extend({ body: z.string().max(262144) })
+  .strict();
 export const providerIssueDetailsSchema = z.union([
   providerGitHubIssueSummarySchema.extend({ body: z.string().max(262144) }).strict(),
   providerGitLabIssueDetailsSchema,
+  providerBitbucketIssueDetailsSchema,
 ]);
 export const providerIssueCommentsOptionsSchema = providerIssueOptionsSchema
   .extend({ page: providerRepositoryPageNumberSchema })
@@ -1504,9 +1594,15 @@ export const providerGitLabIssueCommentSchema = providerGitHubIssueCommentSchema
     noteType: z.string().min(1).max(64).nullable(),
   })
   .strict();
+export const providerBitbucketIssueCommentSchema = providerGitHubIssueCommentSchema
+  .extend({
+    provider: z.literal('bitbucket'),
+  })
+  .strict();
 export const providerIssueCommentSchema = z.union([
   providerGitHubIssueCommentSchema,
   providerGitLabIssueCommentSchema,
+  providerBitbucketIssueCommentSchema,
 ]);
 export const providerIssueCommentsPageSchema = z
   .object({
@@ -1615,3 +1711,606 @@ export type ProviderGitLabIssueActionPreview = z.infer<
   typeof providerGitLabIssueActionPreviewSchema
 >;
 export type ProviderWriteGitLabIssue = z.infer<typeof providerWriteGitLabIssueSchema>;
+
+const bitbucketRevisionHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const bitbucketCommentBodySchema = z
+  .string()
+  .min(1)
+  .max(65536)
+  .refine((body) => body.trim().length > 0, 'Enter comment text');
+const bitbucketTitleSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((value) => !!value.trim() && !/[\r\n]/.test(value), 'Enter a single-line title');
+
+export const providerBitbucketInlineTargetSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    oldLine: providerBitbucketLineSchema,
+    newLine: providerBitbucketLineSchema,
+    oldStart: providerBitbucketLineSchema.optional(),
+    newStart: providerBitbucketLineSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (position) =>
+      (position.oldLine !== null || position.newLine !== null) &&
+      (position.oldStart === undefined ||
+        position.oldStart === null ||
+        (position.oldLine !== null && position.oldStart <= position.oldLine)) &&
+      (position.newStart === undefined ||
+        position.newStart === null ||
+        (position.newLine !== null && position.newStart <= position.newLine)),
+  );
+export type ProviderBitbucketInlineTarget = z.infer<typeof providerBitbucketInlineTargetSchema>;
+
+export const providerBitbucketCommentIntentSchema = z.discriminatedUnion('action', [
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('comment'),
+      repositoryId: providerBitbucketIdSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('reply'),
+      repositoryId: providerBitbucketIdSchema,
+      parentId: providerPullNumberSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('inline'),
+      repositoryId: providerBitbucketIdSchema,
+      revision: providerBitbucketRevisionSchema,
+      page: providerRepositoryPageNumberSchema,
+      inline: providerBitbucketInlineTargetSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('edit'),
+      repositoryId: providerBitbucketIdSchema,
+      commentId: providerPullNumberSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('delete'),
+      repositoryId: providerBitbucketIdSchema,
+      commentId: providerPullNumberSchema,
+    })
+    .strict(),
+]);
+export const providerBitbucketCommentPreviewSchema = z
+  .object({
+    pullRequest: providerBitbucketPullDetailsSchema,
+    targetComment: providerBitbucketCommentSchema.nullable(),
+    inline: z
+      .object({
+        target: providerBitbucketInlineTargetSchema,
+        text: z.string().max(262144),
+      })
+      .strict()
+      .nullable(),
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerWriteBitbucketCommentSchema = z
+  .object({
+    intent: providerBitbucketCommentIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketCommentWrittenSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('created'), comment: providerBitbucketCommentSchema }).strict(),
+  z.object({ kind: z.literal('updated'), comment: providerBitbucketCommentSchema }).strict(),
+  z.object({ kind: z.literal('deleted'), commentId: providerPullNumberSchema }).strict(),
+]);
+export type ProviderBitbucketCommentIntent = z.infer<typeof providerBitbucketCommentIntentSchema>;
+export type ProviderBitbucketCommentPreview = z.infer<typeof providerBitbucketCommentPreviewSchema>;
+export type ProviderWriteBitbucketComment = z.infer<typeof providerWriteBitbucketCommentSchema>;
+export type ProviderBitbucketCommentWritten = z.infer<typeof providerBitbucketCommentWrittenSchema>;
+
+export const providerBitbucketReviewActionSchema = z.enum([
+  'approve',
+  'unapprove',
+  'request_changes',
+  'remove_change_request',
+]);
+export const providerBitbucketReviewIntentSchema = providerPullOptionsSchema
+  .extend({
+    repositoryId: providerBitbucketIdSchema,
+    sourceCommit: providerBitbucketCommitSchema,
+    action: providerBitbucketReviewActionSchema,
+  })
+  .strict();
+export const providerBitbucketReviewPreviewSchema = z
+  .object({
+    pullRequest: providerBitbucketPullDetailsSchema,
+    currentState: z.enum(['approved', 'changes_requested', 'none']),
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerWriteBitbucketReviewSchema = z
+  .object({
+    intent: providerBitbucketReviewIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketReviewWrittenSchema = z
+  .object({
+    action: providerBitbucketReviewActionSchema,
+    approved: z.boolean(),
+    state: z.enum(['approved', 'changes_requested']).nullable(),
+    pullRequest: providerBitbucketPullDetailsSchema.nullable(),
+  })
+  .strict();
+export type ProviderBitbucketReviewAction = z.infer<typeof providerBitbucketReviewActionSchema>;
+export type ProviderBitbucketReviewIntent = z.infer<typeof providerBitbucketReviewIntentSchema>;
+export type ProviderBitbucketReviewPreview = z.infer<typeof providerBitbucketReviewPreviewSchema>;
+export type ProviderWriteBitbucketReview = z.infer<typeof providerWriteBitbucketReviewSchema>;
+export type ProviderBitbucketReviewWritten = z.infer<typeof providerBitbucketReviewWrittenSchema>;
+
+export const providerBitbucketCreatePullIntentSchema = z
+  .object({
+    repository: providerRepositoryTargetSchema,
+    source: providerRepositoryTargetSchema,
+    head: providerBranchNameSchema,
+    base: providerBranchNameSchema,
+    title: bitbucketTitleSchema,
+    body: z.string().max(65536),
+    closeSourceBranch: z.boolean(),
+    draft: z.boolean(),
+  })
+  .strict();
+export const providerBitbucketCreatePullPreviewSchema = z
+  .object({
+    head: providerBitbucketCommitSchema,
+    base: providerBitbucketCommitSchema,
+    sourceRepositoryId: providerBitbucketIdSchema,
+    targetRepositoryId: providerBitbucketIdSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketCreatePullSchema = z
+  .object({
+    intent: providerBitbucketCreatePullIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export type ProviderBitbucketCreatePullIntent = z.infer<
+  typeof providerBitbucketCreatePullIntentSchema
+>;
+export type ProviderBitbucketCreatePullPreview = z.infer<
+  typeof providerBitbucketCreatePullPreviewSchema
+>;
+export type ProviderBitbucketCreatePull = z.infer<typeof providerBitbucketCreatePullSchema>;
+
+export const providerBitbucketMergeStrategySchema = z.enum([
+  'merge_commit',
+  'squash',
+  'fast_forward',
+]);
+export const providerBitbucketMergeIntentSchema = providerPullOptionsSchema
+  .extend({
+    repositoryId: providerBitbucketIdSchema,
+    sourceCommit: providerBitbucketCommitSchema,
+    destinationCommit: providerBitbucketCommitSchema,
+    strategy: providerBitbucketMergeStrategySchema,
+    closeSourceBranch: z.boolean(),
+    message: z
+      .string()
+      .min(1)
+      .max(65536)
+      .refine((text) => !!text.trim())
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.strategy !== 'fast_forward' || value.message === undefined,
+    'Fast-forward merging does not use a custom commit message',
+  );
+export const providerBitbucketMergePreviewSchema = z
+  .object({
+    pullRequest: providerBitbucketPullDetailsSchema,
+    checks: providerBitbucketMergeChecksSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketMergePullSchema = z
+  .object({
+    intent: providerBitbucketMergeIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketMergedSchema = z
+  .object({
+    pullRequest: providerPullSummarySchema,
+    mergeCommit: providerBitbucketCommitSchema.nullable(),
+  })
+  .strict();
+export type ProviderBitbucketMergeStrategy = z.infer<typeof providerBitbucketMergeStrategySchema>;
+export type ProviderBitbucketMergeIntent = z.infer<typeof providerBitbucketMergeIntentSchema>;
+export type ProviderBitbucketMergePreview = z.infer<typeof providerBitbucketMergePreviewSchema>;
+export type ProviderBitbucketMergePull = z.infer<typeof providerBitbucketMergePullSchema>;
+export type ProviderBitbucketMerged = z.infer<typeof providerBitbucketMergedSchema>;
+
+export const providerBitbucketIssueIntentSchema = z.discriminatedUnion('action', [
+  providerCreateIssueSchema
+    .extend({
+      title: providerCreateIssueSchema.shape.title.max(255),
+      kind: providerBitbucketIssueKindSchema.optional(),
+      priority: providerBitbucketIssuePrioritySchema.optional(),
+    })
+    .strict(),
+  providerIssueOptionsSchema
+    .extend({
+      action: z.literal('comment'),
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerIssueOptionsSchema
+    .extend({
+      action: z.literal('state'),
+      state: providerBitbucketIssueStateSchema,
+    })
+    .strict(),
+]);
+export const providerBitbucketIssueActionPreviewSchema = z
+  .object({
+    repositoryId: providerBitbucketIdSchema,
+    issue: providerBitbucketIssueDetailsSchema.nullable(),
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerWriteBitbucketIssueSchema = z
+  .object({
+    intent: providerBitbucketIssueIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export type ProviderBitbucketIssueIntent = z.infer<typeof providerBitbucketIssueIntentSchema>;
+export type ProviderBitbucketIssueActionPreview = z.infer<
+  typeof providerBitbucketIssueActionPreviewSchema
+>;
+export type ProviderWriteBitbucketIssue = z.infer<typeof providerWriteBitbucketIssueSchema>;
+
+// Bitbucket Data Center (Server) schemas
+export const providerBitbucketDcProjectSchema = z
+  .object({
+    id: providerNumericIdSchema,
+    key: providerRepositoryPathComponentSchema,
+    name: z.string().min(1).max(255),
+    description: z.string().max(4096),
+  })
+  .strict();
+export const providerBitbucketDcProjectPageSchema = z
+  .object({
+    projects: z.array(providerBitbucketDcProjectSchema).max(100),
+    nextPage: providerRepositoryPageNumberSchema.nullable(),
+    limited: z.boolean(),
+  })
+  .strict();
+export const providerBitbucketDcRepositoriesOptionsSchema = z
+  .object({
+    projectKey: providerRepositoryPathComponentSchema,
+    page: providerRepositoryPageNumberSchema,
+  })
+  .strict();
+export type ProviderBitbucketDcProject = z.infer<typeof providerBitbucketDcProjectSchema>;
+export type ProviderBitbucketDcProjectPage = z.infer<typeof providerBitbucketDcProjectPageSchema>;
+export type ProviderBitbucketDcRepositoriesOptions = z.infer<
+  typeof providerBitbucketDcRepositoriesOptionsSchema
+>;
+
+const providerBitbucketDcPersonSchema = z
+  .object({
+    id: providerNumericIdSchema,
+    login: z.string().min(1).max(255),
+    name: z.string().min(1).max(255),
+  })
+  .strict();
+const providerBitbucketDcEndpointSchema = z
+  .object({
+    repository: providerRepositoryTargetSchema
+      .extend({ id: providerNumericIdSchema })
+      .strict()
+      .refine((repo) => !repo.owner.includes('/'))
+      .nullable(),
+    branch: z.string().min(1).max(1024).nullable(),
+    commit: providerBitbucketCommitSchema.nullable(),
+  })
+  .strict();
+export const providerBitbucketDcPullDetailsSchema = providerPullSummarySchema
+  .extend({
+    provider: z.literal('bitbucket-dc'),
+    state: z.enum(['open', 'merged', 'declined']),
+    version: providerCountSchema,
+    repositoryId: providerNumericIdSchema,
+    body: z.string().max(262144),
+    source: providerBitbucketDcEndpointSchema,
+    destination: providerBitbucketDcEndpointSchema,
+    comments: providerCountSchema.nullable(),
+    openTasks: providerCountSchema.nullable(),
+    mergeOutcome: z.string().max(64).nullable(),
+    reviewers: z
+      .array(
+        z
+          .object({
+            user: providerBitbucketDcPersonSchema,
+            role: z.enum(['AUTHOR', 'REVIEWER', 'PARTICIPANT']),
+            approved: z.boolean(),
+            status: z.enum(['UNAPPROVED', 'NEEDS_WORK', 'APPROVED']),
+          })
+          .strict(),
+      )
+      .max(1000),
+    participants: z
+      .array(
+        z
+          .object({
+            user: providerBitbucketDcPersonSchema,
+            role: z.enum(['AUTHOR', 'REVIEWER', 'PARTICIPANT']),
+            approved: z.boolean(),
+            status: z.enum(['UNAPPROVED', 'NEEDS_WORK', 'APPROVED']),
+          })
+          .strict(),
+      )
+      .max(1000),
+  })
+  .strict();
+export type ProviderBitbucketDcPullDetails = z.infer<typeof providerBitbucketDcPullDetailsSchema>;
+
+export const providerBitbucketDcRevisionSchema = z
+  .object({
+    repositoryId: providerNumericIdSchema,
+    sourceCommit: providerBitbucketCommitSchema,
+    destinationCommit: providerBitbucketCommitSchema,
+  })
+  .strict();
+export const providerBitbucketDcFilesOptionsSchema = providerPullOptionsSchema
+  .extend({
+    revision: providerBitbucketDcRevisionSchema,
+    page: providerRepositoryPageNumberSchema,
+  })
+  .strict();
+export const providerBitbucketDcDiffOptionsSchema = providerBitbucketDcFilesOptionsSchema
+  .extend({ path: z.string().min(1).max(4096) })
+  .strict();
+export type ProviderBitbucketDcRevision = z.infer<typeof providerBitbucketDcRevisionSchema>;
+export type ProviderBitbucketDcFilesOptions = z.infer<typeof providerBitbucketDcFilesOptionsSchema>;
+export type ProviderBitbucketDcDiffOptions = z.infer<typeof providerBitbucketDcDiffOptionsSchema>;
+
+export const providerBitbucketDcCommentsOptionsSchema = providerPullOptionsSchema
+  .extend({
+    repositoryId: providerNumericIdSchema,
+    page: providerRepositoryPageNumberSchema,
+  })
+  .strict();
+export const providerBitbucketDcCommentSchema = z
+  .object({
+    id: providerPullNumberSchema,
+    version: providerCountSchema,
+    author: providerBitbucketDcPersonSchema.nullable(),
+    body: z.string().max(262144),
+    createdAt: providerDateSchema.nullable(),
+    updatedAt: providerDateSchema.nullable(),
+    parentId: providerPullNumberSchema.nullable(),
+    inline: providerBitbucketCommentPositionSchema.nullable(),
+    resolved: z.boolean().nullable(),
+  })
+  .strict()
+  .refine((comment) => comment.parentId !== comment.id);
+export const providerBitbucketDcCommentsPageSchema = z
+  .object({
+    comments: z.array(providerBitbucketDcCommentSchema).max(500),
+    nextPage: providerRepositoryPageNumberSchema.nullable(),
+    limited: z.boolean(),
+  })
+  .strict();
+export type ProviderBitbucketDcCommentsOptions = z.infer<
+  typeof providerBitbucketDcCommentsOptionsSchema
+>;
+export type ProviderBitbucketDcComment = z.infer<typeof providerBitbucketDcCommentSchema>;
+export type ProviderBitbucketDcCommentsPage = z.infer<typeof providerBitbucketDcCommentsPageSchema>;
+
+export const providerBitbucketDcMergeabilitySchema = z
+  .object({
+    canMerge: z.boolean(),
+    conflicted: z.boolean(),
+    outcome: z.string().max(64).nullable(),
+    vetoes: z
+      .array(
+        z
+          .object({
+            summary: z.string().max(1024),
+            detail: z.string().max(16384),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+export type ProviderBitbucketDcMergeability = z.infer<typeof providerBitbucketDcMergeabilitySchema>;
+
+export const providerBitbucketDcCommentIntentSchema = z.discriminatedUnion('action', [
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('comment'),
+      repositoryId: providerNumericIdSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('reply'),
+      repositoryId: providerNumericIdSchema,
+      parentId: providerPullNumberSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('inline'),
+      repositoryId: providerNumericIdSchema,
+      revision: providerBitbucketDcRevisionSchema,
+      page: providerRepositoryPageNumberSchema,
+      inline: providerBitbucketInlineTargetSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('edit'),
+      repositoryId: providerNumericIdSchema,
+      commentId: providerPullNumberSchema,
+      body: bitbucketCommentBodySchema,
+    })
+    .strict(),
+  providerPullOptionsSchema
+    .extend({
+      action: z.literal('delete'),
+      repositoryId: providerNumericIdSchema,
+      commentId: providerPullNumberSchema,
+    })
+    .strict(),
+]);
+export const providerBitbucketDcCommentPreviewSchema = z
+  .object({
+    pullRequest: providerBitbucketDcPullDetailsSchema,
+    targetComment: providerBitbucketDcCommentSchema.nullable(),
+    inline: z
+      .object({
+        target: providerBitbucketInlineTargetSchema,
+        text: z.string().max(262144),
+      })
+      .strict()
+      .nullable(),
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerWriteBitbucketDcCommentSchema = z
+  .object({
+    intent: providerBitbucketDcCommentIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketDcCommentWrittenSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('created'), comment: providerBitbucketDcCommentSchema }).strict(),
+  z.object({ kind: z.literal('updated'), comment: providerBitbucketDcCommentSchema }).strict(),
+  z.object({ kind: z.literal('deleted'), commentId: providerPullNumberSchema }).strict(),
+]);
+export type ProviderBitbucketDcCommentIntent = z.infer<
+  typeof providerBitbucketDcCommentIntentSchema
+>;
+export type ProviderBitbucketDcCommentPreview = z.infer<
+  typeof providerBitbucketDcCommentPreviewSchema
+>;
+export type ProviderWriteBitbucketDcComment = z.infer<typeof providerWriteBitbucketDcCommentSchema>;
+export type ProviderBitbucketDcCommentWritten = z.infer<
+  typeof providerBitbucketDcCommentWrittenSchema
+>;
+
+export const providerBitbucketDcReviewIntentSchema = providerPullOptionsSchema
+  .extend({
+    repositoryId: providerNumericIdSchema,
+    sourceCommit: providerBitbucketCommitSchema,
+    action: providerBitbucketReviewActionSchema,
+  })
+  .strict();
+export const providerBitbucketDcReviewPreviewSchema = z
+  .object({
+    pullRequest: providerBitbucketDcPullDetailsSchema,
+    currentState: z.enum(['approved', 'changes_requested', 'none']),
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerWriteBitbucketDcReviewSchema = z
+  .object({
+    intent: providerBitbucketDcReviewIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketDcReviewWrittenSchema = z
+  .object({
+    action: providerBitbucketReviewActionSchema,
+    approved: z.boolean(),
+    status: z.enum(['UNAPPROVED', 'NEEDS_WORK', 'APPROVED']),
+    pullRequest: providerBitbucketDcPullDetailsSchema.nullable(),
+  })
+  .strict();
+export type ProviderBitbucketDcReviewIntent = z.infer<typeof providerBitbucketDcReviewIntentSchema>;
+export type ProviderBitbucketDcReviewPreview = z.infer<
+  typeof providerBitbucketDcReviewPreviewSchema
+>;
+export type ProviderWriteBitbucketDcReview = z.infer<typeof providerWriteBitbucketDcReviewSchema>;
+export type ProviderBitbucketDcReviewWritten = z.infer<
+  typeof providerBitbucketDcReviewWrittenSchema
+>;
+
+export const providerBitbucketDcCreatePullIntentSchema = providerBitbucketCreatePullIntentSchema;
+export const providerBitbucketDcCreatePullPreviewSchema = z
+  .object({
+    head: providerBitbucketCommitSchema,
+    base: providerBitbucketCommitSchema,
+    sourceRepositoryId: providerNumericIdSchema,
+    targetRepositoryId: providerNumericIdSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketDcCreatePullSchema = z
+  .object({
+    intent: providerBitbucketDcCreatePullIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export type ProviderBitbucketDcCreatePullIntent = z.infer<
+  typeof providerBitbucketDcCreatePullIntentSchema
+>;
+export type ProviderBitbucketDcCreatePullPreview = z.infer<
+  typeof providerBitbucketDcCreatePullPreviewSchema
+>;
+export type ProviderBitbucketDcCreatePull = z.infer<typeof providerBitbucketDcCreatePullSchema>;
+
+export const providerBitbucketDcMergeIntentSchema = providerPullOptionsSchema
+  .extend({
+    repositoryId: providerNumericIdSchema,
+    version: providerCountSchema,
+    sourceCommit: providerBitbucketCommitSchema,
+    destinationCommit: providerBitbucketCommitSchema,
+    strategy: providerBitbucketMergeStrategySchema,
+    closeSourceBranch: z.boolean(),
+    message: z
+      .string()
+      .min(1)
+      .max(65536)
+      .refine((text) => !!text.trim())
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.strategy !== 'fast_forward' || value.message === undefined,
+    'Fast-forward merging does not use a custom commit message',
+  );
+export const providerBitbucketDcMergePreviewSchema = z
+  .object({
+    pullRequest: providerBitbucketDcPullDetailsSchema,
+    mergeability: providerBitbucketDcMergeabilitySchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export const providerBitbucketDcMergePullSchema = z
+  .object({
+    intent: providerBitbucketDcMergeIntentSchema,
+    revision: bitbucketRevisionHashSchema,
+  })
+  .strict();
+export type ProviderBitbucketDcMergeIntent = z.infer<typeof providerBitbucketDcMergeIntentSchema>;
+export type ProviderBitbucketDcMergePreview = z.infer<typeof providerBitbucketDcMergePreviewSchema>;
+export type ProviderBitbucketDcMergePull = z.infer<typeof providerBitbucketDcMergePullSchema>;

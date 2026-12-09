@@ -280,10 +280,6 @@ test('Bitbucket browses current workspace access and bounded repository pages us
     code: 'PROVIDER_UNSUPPORTED',
   });
   await expect(
-    service.issues(account.id, {
-      repository: { owner: 'fixture-team', name: 'project' },
-      state: 'open',
-      page: 1,
-    }),
+    service.inspectRepository(account.id, { owner: 'Person', name: 'project' }),
   ).rejects.toMatchObject({ code: 'PROVIDER_UNSUPPORTED' });
 });

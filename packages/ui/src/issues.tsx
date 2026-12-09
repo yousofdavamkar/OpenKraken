@@ -19,9 +19,9 @@ type RepositorySelection = {
   repository: ProviderIssueListOptions['repository'];
 };
 function issueContext(issue: ProviderIssueDetails | undefined) {
-  return issue && 'provider' in issue
-    ? `${issue.id}/${issue.projectId}/${issue.confidential}`
-    : 'github';
+  if (!issue || !('provider' in issue)) return 'github';
+  if (issue.provider === 'gitlab') return `${issue.id}/${issue.projectId}/${issue.confidential}`;
+  return `bitbucket/${issue.repositoryId}/${issue.number}`;
 }
 function IssueComments({ target, number }: { target: RepositorySelection; number: number }) {
   const noun = target.provider === 'gitlab' ? 'notes' : 'comments';
@@ -176,7 +176,7 @@ function IssueComments({ target, number }: { target: RepositorySelection; number
                   </time>
                   {comment.updatedAt !== comment.createdAt ? ' · Edited' : ''}
                 </p>
-                {'provider' in comment && (
+                {'provider' in comment && comment.provider === 'gitlab' && (
                   <p>
                     {comment.system ? 'System activity' : 'User note'}
                     {comment.internal === true
@@ -305,7 +305,7 @@ function IssueDetails({
             Updated{' '}
             <time dateTime={detail.updatedAt}>{new Date(detail.updatedAt).toLocaleString()}</time>
           </p>
-          {'provider' in detail && (
+          {'provider' in detail && detail.provider === 'gitlab' && (
             <>
               <p>
                 {detail.confidential ? 'Confidential issue' : 'Non-confidential issue'} ·{' '}
@@ -314,6 +314,24 @@ function IssueDetails({
               {detail.locked === null && <p>Conversation lock not reported</p>}
               {detail.dueDate && <p>Due: {detail.dueDate}</p>}
               {detail.weight !== null && <p>Weight: {detail.weight}</p>}
+            </>
+          )}
+          {'provider' in detail && detail.provider === 'bitbucket' && (
+            <>
+              <p>
+                Bitbucket status: {detail.nativeState}
+                {detail.kind ? ` · Kind: ${detail.kind}` : ''}
+                {detail.priority ? ` · Priority: ${detail.priority}` : ''}
+              </p>
+              {(detail.component || detail.version || detail.votes !== null) && (
+                <p>
+                  {detail.component ? `Component: ${detail.component}` : ''}
+                  {detail.component && detail.version ? ' · ' : ''}
+                  {detail.version ? `Version: ${detail.version}` : ''}
+                  {(detail.component || detail.version) && detail.votes !== null ? ' · ' : ''}
+                  {detail.votes !== null ? `Votes: ${detail.votes}` : ''}
+                </p>
+              )}
             </>
           )}
           <p>Labels: {detail.labels.join(', ') || 'None'}</p>

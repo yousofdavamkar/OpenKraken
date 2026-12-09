@@ -1,5 +1,34 @@
+import {
+  previewBitbucketCommentAction,
+  writeBitbucketCommentAction,
+} from './bitbucket-comment-actions.js';
+import { previewBitbucketReview, writeBitbucketReview } from './bitbucket-reviews.js';
+import { previewBitbucketCreatePull, createBitbucketPull } from './bitbucket-create-pull.js';
+import { previewBitbucketMerge, mergeBitbucketPull } from './bitbucket-merge.js';
+import {
+  loadBitbucketIssues,
+  loadBitbucketIssue,
+  loadBitbucketIssueComments,
+  previewBitbucketIssueAction,
+  writeBitbucketIssue,
+} from './bitbucket-issues.js';
 import { loadBitbucketMergeability } from './bitbucket-mergeability.js';
-import type { ProviderBitbucketMergeabilityOptions } from '@openkraken/ipc-contract';
+import type {
+  ProviderBitbucketCommentIntent,
+  ProviderBitbucketCreatePull,
+  ProviderBitbucketCreatePullIntent,
+  ProviderBitbucketIssueIntent,
+  ProviderBitbucketMergeIntent,
+  ProviderBitbucketMergePull,
+  ProviderBitbucketMergeabilityOptions,
+  ProviderBitbucketReviewIntent,
+  ProviderIssueCommentsOptions,
+  ProviderIssueListOptions,
+  ProviderIssueOptions,
+  ProviderWriteBitbucketComment,
+  ProviderWriteBitbucketIssue,
+  ProviderWriteBitbucketReview,
+} from '@openkraken/ipc-contract';
 import { loadBitbucketStatuses } from './bitbucket-statuses.js';
 import type { ProviderBitbucketStatusesOptions } from '@openkraken/ipc-contract';
 import { loadBitbucketComments } from './bitbucket-comments.js';
@@ -219,6 +248,303 @@ export class BitbucketProvider {
       input,
     );
   }
+  previewCommentAction(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketCommentIntent,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return previewBitbucketCommentAction(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      (endpoint) =>
+        this.request(
+          origin,
+          token,
+          endpoint,
+          signal,
+          (value) => z.string().min(1).max(4096).parse(value),
+          'redirect',
+        ),
+      (endpoint) =>
+        this.request(origin, token, endpoint, signal, (value) => z.string().parse(value), 'text'),
+      userId,
+      input,
+    );
+  }
+  writeCommentAction(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderWriteBitbucketComment,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return writeBitbucketCommentAction(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      (endpoint) =>
+        this.request(
+          origin,
+          token,
+          endpoint,
+          signal,
+          (value) => z.string().min(1).max(4096).parse(value),
+          'redirect',
+        ),
+      (endpoint) =>
+        this.request(origin, token, endpoint, signal, (value) => z.string().parse(value), 'text'),
+      (endpoint, method, body, parse, expected) =>
+        this.write(origin, token, endpoint, method, body, signal, parse, expected),
+      userId,
+      input,
+    );
+  }
+  previewReview(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketReviewIntent,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return previewBitbucketReview(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      userId,
+      input,
+    );
+  }
+  writeReview(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderWriteBitbucketReview,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return writeBitbucketReview(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      (endpoint, method, body, parse, expected) =>
+        this.write(origin, token, endpoint, method, body, signal, parse, expected),
+      userId,
+      input,
+    );
+  }
+  previewCreatePull(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketCreatePullIntent,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return previewBitbucketCreatePull(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      userId,
+      input,
+    );
+  }
+  createPull(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketCreatePull,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return createBitbucketPull(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      (endpoint, method, body, parse, expected) =>
+        this.write(origin, token, endpoint, method, body, signal, parse, expected),
+      userId,
+      input,
+    );
+  }
+  previewMerge(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketMergeIntent,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return previewBitbucketMerge(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      userId,
+      input,
+    );
+  }
+  mergePull(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketMergePull,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return mergeBitbucketPull(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      (endpoint, method, body, parse, expected) =>
+        this.write(origin, token, endpoint, method, body, signal, parse, expected),
+      userId,
+      input,
+    );
+  }
+  issues(origin: string, token: string, input: ProviderIssueListOptions, signal?: AbortSignal) {
+    return loadBitbucketIssues(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      input,
+    );
+  }
+  issue(origin: string, token: string, input: ProviderIssueOptions, signal?: AbortSignal) {
+    return loadBitbucketIssue(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      input,
+    );
+  }
+  issueComments(
+    origin: string,
+    token: string,
+    input: ProviderIssueCommentsOptions,
+    signal?: AbortSignal,
+  ) {
+    return loadBitbucketIssueComments(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      input,
+    );
+  }
+  previewIssueAction(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderBitbucketIssueIntent,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return previewBitbucketIssueAction(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      userId,
+      input,
+    );
+  }
+  writeIssue(
+    origin: string,
+    token: string,
+    userId: string,
+    input: ProviderWriteBitbucketIssue,
+    signal?: AbortSignal,
+  ) {
+    this.cache.clear();
+    return writeBitbucketIssue(
+      (endpoint, parse) => this.request(origin, token, endpoint, signal, parse),
+      (endpoint, method, body, parse, expected) =>
+        this.write(origin, token, endpoint, method, body, signal, parse, expected),
+      userId,
+      input,
+    );
+  }
+  private async write<T>(
+    origin: string,
+    token: string,
+    endpoint: string,
+    method: 'POST' | 'PUT' | 'DELETE',
+    body: unknown,
+    signal: AbortSignal | undefined,
+    parse: (data: unknown) => T,
+    expectedStatuses?: number[],
+  ) {
+    if (providerOriginSchema.parse(origin) !== 'https://bitbucket.org')
+      throw new ProviderError('PROVIDER_ORIGIN', 'Bitbucket Cloud uses https://bitbucket.org.');
+    this.policy.assertAllowed(origin, token);
+    this.cache.clear();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    let dispatched = false;
+    try {
+      combined.throwIfAborted();
+      const url = `https://api.bitbucket.org/2.0/${endpoint}`;
+      const headers = new Headers({
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'User-Agent': 'OpenKraken/0.1.0',
+      });
+      let encoded: string | undefined;
+      if (body !== undefined) {
+        headers.set('Content-Type', 'application/json');
+        encoded = JSON.stringify(body);
+      }
+      // Strictly one transport dispatch; never retry mutations after sending.
+      dispatched = true;
+      const response = await this.fetcher(url, {
+        method,
+        ...(encoded !== undefined ? { body: encoded } : {}),
+        headers,
+        signal: combined,
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      this.policy.observe(origin, token, url, response.status, response.headers);
+      const reader = response.body?.getReader();
+      let payload: Buffer<ArrayBuffer>;
+      try {
+        if (!response.ok) {
+          throw new ProviderError(
+            [400, 401, 403, 404, 405, 409, 410, 422, 429].includes(response.status)
+              ? 'PROVIDER_WRITE_REJECTED'
+              : 'PROVIDER_WRITE_UNCERTAIN',
+            [400, 401, 403, 404, 405, 409, 410, 422, 429].includes(response.status)
+              ? 'Bitbucket rejected this action. Check permissions and current state before trying again.'
+              : 'This Bitbucket action may have completed. Check existing results before trying again.',
+            undefined,
+            response.status,
+          );
+        }
+        if (expectedStatuses && !expectedStatuses.includes(response.status))
+          throw new ProviderError(
+            'PROVIDER_WRITE_UNCERTAIN',
+            'Bitbucket did not acknowledge completion of this action. Check existing results before trying again.',
+            undefined,
+            response.status,
+          );
+        if (response.status === 204) {
+          await reader?.cancel().catch(() => {});
+          return parse(null);
+        }
+        const chunks: Uint8Array[] = [];
+        let length = 0;
+        if (reader)
+          for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            length += chunk.value.length;
+            if (length > 4 * 1024 * 1024) throw new Error('size');
+            chunks.push(chunk.value);
+          }
+        payload = Buffer.concat(chunks);
+      } finally {
+        await reader?.cancel().catch(() => {});
+      }
+      combined.throwIfAborted();
+      return parse(payload.length ? JSON.parse(payload.toString('utf8')) : null);
+    } catch (error) {
+      if (dispatched) {
+        if (error instanceof ProviderError && error.code === 'PROVIDER_WRITE_REJECTED') throw error;
+        throw new ProviderError(
+          'PROVIDER_WRITE_UNCERTAIN',
+          'This Bitbucket action may have completed. Check existing results before trying again.',
+        );
+      }
+      if (signal?.aborted) throw new ProviderError('CANCELLED', 'Bitbucket request cancelled.');
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(
+        'PROVIDER_REQUEST',
+        'The Bitbucket request failed. Check the connection and try again.',
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   private async request<T>(
     origin: string,
     token: string,
@@ -277,6 +603,8 @@ export class BitbucketProvider {
             throw new ProviderError(
               [401, 403].includes(response.status) ? 'PROVIDER_AUTH' : 'PROVIDER_REQUEST',
               'Bitbucket rejected this request. Check your connection and API token permissions.',
+              undefined,
+              response.status,
             );
           }
           const chunks: Uint8Array[] = [];

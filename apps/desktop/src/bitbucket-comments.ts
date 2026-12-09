@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  providerBitbucketCommentSchema,
   providerBitbucketCommentsOptionsSchema,
   providerBitbucketCommentsPageSchema,
   providerBitbucketIdSchema,
@@ -56,6 +57,54 @@ const rawComment = z.object({
 });
 const author = (user: z.infer<typeof person> | null | undefined) =>
   user ? { id: user.uuid, name: user.display_name } : null;
+export function parseBitbucketComment(
+  value: unknown,
+  context: { number: number; repositoryId: string; path: string },
+) {
+  const comment = rawComment.parse(value);
+  const repository = comment.pullrequest.destination?.repository;
+  if (
+    comment.pullrequest.id !== context.number ||
+    (repository &&
+      (repository.uuid !== context.repositoryId || repository.full_name !== context.path))
+  )
+    throw new ProviderError(
+      'PROVIDER_RESPONSE',
+      'Bitbucket returned a comment from another pull request.',
+    );
+  if (!comment.deleted && comment.content?.raw === undefined)
+    throw new ProviderError('PROVIDER_RESPONSE', 'Bitbucket omitted comment text.');
+  return providerBitbucketCommentSchema.parse({
+    id: comment.id,
+    author: author(comment.user),
+    body: comment.deleted ? null : comment.content!.raw,
+    deleted: comment.deleted,
+    pending: comment.pending ?? null,
+    parentId: comment.parent?.id ?? null,
+    createdAt: comment.created_on ?? null,
+    updatedAt: comment.updated_on ?? null,
+    inline: comment.inline
+      ? {
+          path: comment.inline.path,
+          oldLine: comment.inline.from ?? null,
+          newLine: comment.inline.to ?? null,
+          oldStart: comment.inline.start_from ?? null,
+          newStart: comment.inline.start_to ?? null,
+          outdated: comment.inline.outdated ?? null,
+        }
+      : null,
+    resolution:
+      comment.resolution === undefined
+        ? { status: 'unknown' }
+        : comment.resolution === null
+          ? { status: 'unresolved' }
+          : {
+              status: 'resolved',
+              author: author(comment.resolution.user),
+              createdAt: comment.resolution.created_on ?? null,
+            },
+  });
+}
 export async function loadBitbucketComments(
   read: BitbucketRead,
   input: ProviderBitbucketCommentsOptions,
@@ -95,50 +144,13 @@ export async function loadBitbucketComments(
         }
       }
       return providerBitbucketCommentsPageSchema.parse({
-        comments: data.values.map((comment) => {
-          const repository = comment.pullrequest.destination?.repository;
-          if (
-            comment.pullrequest.id !== options.number ||
-            (repository &&
-              (repository.uuid !== options.repositoryId || repository.full_name !== path))
-          )
-            throw new ProviderError(
-              'PROVIDER_RESPONSE',
-              'Bitbucket returned a comment from another pull request.',
-            );
-          if (!comment.deleted && comment.content?.raw === undefined)
-            throw new ProviderError('PROVIDER_RESPONSE', 'Bitbucket omitted comment text.');
-          return {
-            id: comment.id,
-            author: author(comment.user),
-            body: comment.deleted ? null : comment.content!.raw,
-            deleted: comment.deleted,
-            pending: comment.pending ?? null,
-            parentId: comment.parent?.id ?? null,
-            createdAt: comment.created_on ?? null,
-            updatedAt: comment.updated_on ?? null,
-            inline: comment.inline
-              ? {
-                  path: comment.inline.path,
-                  oldLine: comment.inline.from ?? null,
-                  newLine: comment.inline.to ?? null,
-                  oldStart: comment.inline.start_from ?? null,
-                  newStart: comment.inline.start_to ?? null,
-                  outdated: comment.inline.outdated ?? null,
-                }
-              : null,
-            resolution:
-              comment.resolution === undefined
-                ? { status: 'unknown' }
-                : comment.resolution === null
-                  ? { status: 'unresolved' }
-                  : {
-                      status: 'resolved',
-                      author: author(comment.resolution.user),
-                      createdAt: comment.resolution.created_on ?? null,
-                    },
-          };
-        }),
+        comments: data.values.map((comment) =>
+          parseBitbucketComment(comment, {
+            number: options.number,
+            repositoryId: options.repositoryId,
+            path,
+          }),
+        ),
         ...bitbucketPagination(data, options.page, endpoint),
       });
     },

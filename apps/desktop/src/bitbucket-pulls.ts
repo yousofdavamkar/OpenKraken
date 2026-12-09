@@ -33,16 +33,16 @@ const summarySchema = z.object({
   updated_on: z.string().datetime({ offset: true }),
   destination: z.object({ repository: repositorySchema }),
 });
-function repositoryPath(repository: ProviderPullOptions['repository']) {
+export function bitbucketRepositoryPath(repository: ProviderPullOptions['repository']) {
   if (!providerRepositoryPathComponentSchema.safeParse(repository.owner).success)
     throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket workspace and repository.');
   return `${repository.owner}/${repository.name}`;
 }
-async function resolveRepository(
+export async function resolveBitbucketRepository(
   read: BitbucketRead,
   repository: ProviderPullOptions['repository'],
 ) {
-  const path = repositoryPath(repository);
+  const path = bitbucketRepositoryPath(repository);
   return read(`repositories/${path}`, (value) => {
     const data = repositorySchema.parse(value);
     if (data.full_name !== path)
@@ -53,7 +53,10 @@ async function resolveRepository(
     return data;
   });
 }
-function summary(value: unknown, repository: z.infer<typeof repositorySchema>) {
+export function parseBitbucketPullSummary(
+  value: unknown,
+  repository: z.infer<typeof repositorySchema>,
+) {
   const data = summarySchema.parse(value);
   if (
     data.destination.repository.uuid !== repository.uuid ||
@@ -83,7 +86,7 @@ export async function loadBitbucketPulls(read: BitbucketRead, input: ProviderPul
       'PROVIDER_UNSUPPORTED',
       'Choose Open, Merged, Declined, Superseded or All for Bitbucket.',
     );
-  const repository = await resolveRepository(read, options.repository);
+  const repository = await resolveBitbucketRepository(read, options.repository);
   const endpoint = `repositories/${repository.full_name}/pullrequests`;
   const states =
     options.state === 'all'
@@ -104,7 +107,7 @@ export async function loadBitbucketPulls(read: BitbucketRead, input: ProviderPul
         'Bitbucket returned pull requests in another state.',
       );
     return providerPullPageSchema.parse({
-      pullRequests: data.values.map((pull) => summary(pull, repository)),
+      pullRequests: data.values.map((pull) => parseBitbucketPullSummary(pull, repository)),
       ...bitbucketPagination(data, options.page, endpoint),
     });
   });
@@ -166,42 +169,47 @@ function endpoint(value: z.infer<typeof endpointSchema> | null | undefined) {
   }
   return { repository, branch: value?.branch?.name ?? null, commit: value?.commit?.hash ?? null };
 }
+export function parseBitbucketPullDetails(
+  value: unknown,
+  repository: z.infer<typeof repositorySchema>,
+  expectedNumber?: number,
+) {
+  const data = detailsSchema.parse(value);
+  if (expectedNumber !== undefined && data.id !== expectedNumber)
+    throw new ProviderError('PROVIDER_RESPONSE', 'Bitbucket returned another pull request.');
+  bitbucketUnique((data.reviewers ?? []).flatMap((user) => (user ? [user.uuid] : [])));
+  bitbucketUnique((data.participants ?? []).flatMap((item) => (item.user ? [item.user.uuid] : [])));
+  return providerBitbucketPullDetailsSchema.parse({
+    ...parseBitbucketPullSummary(data, repository),
+    provider: 'bitbucket',
+    repositoryId: repository.uuid,
+    body: data.description ?? data.summary?.raw ?? '',
+    source: endpoint(data.source),
+    destination: endpoint(data.destination),
+    mergeCommit: data.merge_commit?.hash ?? null,
+    comments: data.comment_count ?? null,
+    openTasks: data.task_count ?? null,
+    closeSourceBranch: data.close_source_branch ?? null,
+    queued: data.queued ?? null,
+    reason: data.reason ?? '',
+    closedBy: person(data.closed_by),
+    reviewers: data.reviewers?.map(person) ?? null,
+    participants:
+      data.participants?.map((item) => ({
+        user: person(item.user),
+        role: item.role,
+        approved: item.approved,
+        state: item.state ?? null,
+        participatedAt: item.participated_on ?? null,
+      })) ?? null,
+  });
+}
 export async function loadBitbucketPull(read: BitbucketRead, input: ProviderPullOptions) {
   const options = providerPullOptionsSchema.parse(input);
-  const repository = await resolveRepository(read, options.repository);
-  return read(`repositories/${repository.full_name}/pullrequests/${options.number}`, (value) => {
-    const data = detailsSchema.parse(value);
-    if (data.id !== options.number)
-      throw new ProviderError('PROVIDER_RESPONSE', 'Bitbucket returned another pull request.');
-    bitbucketUnique((data.reviewers ?? []).flatMap((user) => (user ? [user.uuid] : [])));
-    bitbucketUnique(
-      (data.participants ?? []).flatMap((item) => (item.user ? [item.user.uuid] : [])),
-    );
-    return providerBitbucketPullDetailsSchema.parse({
-      ...summary(data, repository),
-      provider: 'bitbucket',
-      repositoryId: repository.uuid,
-      body: data.description ?? data.summary?.raw ?? '',
-      source: endpoint(data.source),
-      destination: endpoint(data.destination),
-      mergeCommit: data.merge_commit?.hash ?? null,
-      comments: data.comment_count ?? null,
-      openTasks: data.task_count ?? null,
-      closeSourceBranch: data.close_source_branch ?? null,
-      queued: data.queued ?? null,
-      reason: data.reason ?? '',
-      closedBy: person(data.closed_by),
-      reviewers: data.reviewers?.map(person) ?? null,
-      participants:
-        data.participants?.map((item) => ({
-          user: person(item.user),
-          role: item.role,
-          approved: item.approved,
-          state: item.state ?? null,
-          participatedAt: item.participated_on ?? null,
-        })) ?? null,
-    });
-  });
+  const repository = await resolveBitbucketRepository(read, options.repository);
+  return read(`repositories/${repository.full_name}/pullrequests/${options.number}`, (value) =>
+    parseBitbucketPullDetails(value, repository, options.number),
+  );
 }
 
 type Endpoint = ProviderBitbucketPullDetails['source'];

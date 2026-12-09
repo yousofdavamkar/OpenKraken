@@ -1,9 +1,19 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import type { ProviderBitbucketComment, ProviderPullOptions } from '@openkraken/ipc-contract';
+import type {
+  ProviderBitbucketComment,
+  ProviderBitbucketDcComment,
+  ProviderPullOptions,
+} from '@openkraken/ipc-contract';
+import {
+  BitbucketCommentActionDialog,
+  type BitbucketCommentActionIntent,
+} from './bitbucket-comment-actions.js';
 import { pollNumberedPages, useProviderPoll } from './provider-polling.js';
 
-function matches(comment: ProviderBitbucketComment, query: string) {
+type AnyBitbucketComment = ProviderBitbucketComment | ProviderBitbucketDcComment;
+
+function matches(comment: AnyBitbucketComment, query: string) {
   const needle = query.trim().toLocaleLowerCase();
   return `${comment.id} #${comment.id} ${comment.author?.name ?? ''} ${comment.body ?? ''} ${comment.inline?.path ?? ''}`
     .toLocaleLowerCase()
@@ -12,14 +22,20 @@ function matches(comment: ProviderBitbucketComment, query: string) {
 function SelectedComment({
   comment,
   parent,
+  currentUserId,
   onParent,
+  onAction,
 }: {
-  comment: ProviderBitbucketComment;
-  parent: ProviderBitbucketComment | undefined;
+  comment: AnyBitbucketComment;
+  parent: AnyBitbucketComment | undefined;
+  currentUserId?: string;
   onParent: (id: number) => void;
+  onAction: (intent: BitbucketCommentActionIntent) => void;
 }) {
+  const deleted = 'deleted' in comment ? comment.deleted : false;
+  const own = !deleted && currentUserId !== undefined && comment.author?.id === currentUserId;
   const position = comment.inline;
-  const resolution = comment.resolution;
+  const resolution = 'resolution' in comment ? comment.resolution : undefined;
   const line = (side: string, start: number | null, end: number | null) =>
     end === null
       ? null
@@ -31,13 +47,15 @@ function SelectedComment({
       <h4>
         Comment #{comment.id} · {comment.author?.name ?? 'Unavailable author'}
       </h4>
-      <p>
-        {comment.pending === null
-          ? 'Publication status unavailable.'
-          : comment.pending
-            ? 'Pending publication'
-            : 'Published'}
-      </p>
+      {'pending' in comment && (
+        <p>
+          {comment.pending === null
+            ? 'Publication status unavailable.'
+            : comment.pending
+              ? 'Pending publication'
+              : 'Published'}
+        </p>
+      )}
       <p>
         Created:{' '}
         {comment.createdAt ? (
@@ -52,9 +70,36 @@ function SelectedComment({
           'Unavailable'
         )}
       </p>
-      <p className="pull-body">
-        {comment.deleted ? 'Comment deleted.' : comment.body || 'Empty comment.'}
-      </p>
+      <p className="pull-body">{deleted ? 'Comment deleted.' : comment.body || 'Empty comment.'}</p>
+      {!deleted && (
+        <div className="dialog-actions">
+          <button type="button" onClick={() => onAction({ action: 'reply', parentId: comment.id })}>
+            Reply to comment
+          </button>
+          {own && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  onAction({
+                    action: 'edit',
+                    commentId: comment.id,
+                    initialBody: comment.body ?? '',
+                  })
+                }
+              >
+                Edit comment
+              </button>
+              <button
+                type="button"
+                onClick={() => onAction({ action: 'delete', commentId: comment.id })}
+              >
+                Delete comment
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {comment.parentId !== null &&
         (parent ? (
           <button onClick={() => onParent(parent.id)}>Show parent comment #{parent.id}</button>
@@ -84,41 +129,62 @@ function SelectedComment({
           <p>No commit identifier is supplied for this location.</p>
         </div>
       )}
-      <p>
-        Resolution:{' '}
-        {resolution.status === 'unknown'
-          ? 'Unavailable'
-          : resolution.status === 'unresolved'
-            ? 'No resolution record'
-            : 'Resolved'}
-      </p>
-      {resolution.status === 'resolved' && (
-        <p>
-          Resolved by {resolution.author?.name ?? 'unavailable author'}
-          {resolution.createdAt ? (
-            <>
-              {' '}
-              ·{' '}
-              <time dateTime={resolution.createdAt}>
-                {new Date(resolution.createdAt).toLocaleString()}
-              </time>
-            </>
-          ) : null}
-        </p>
+      {resolution ? (
+        <>
+          <p>
+            Resolution:{' '}
+            {resolution.status === 'unknown'
+              ? 'Unavailable'
+              : resolution.status === 'unresolved'
+                ? 'No resolution record'
+                : 'Resolved'}
+          </p>
+          {resolution.status === 'resolved' && (
+            <p>
+              Resolved by {resolution.author?.name ?? 'unavailable author'}
+              {resolution.createdAt ? (
+                <>
+                  {' '}
+                  ·{' '}
+                  <time dateTime={resolution.createdAt}>
+                    {new Date(resolution.createdAt).toLocaleString()}
+                  </time>
+                </>
+              ) : null}
+            </p>
+          )}
+        </>
+      ) : (
+        'resolved' in comment && (
+          <p>
+            Resolution:{' '}
+            {comment.resolved === null
+              ? 'Unavailable'
+              : comment.resolved
+                ? 'Resolved'
+                : 'Unresolved'}
+          </p>
+        )
       )}
     </section>
   );
 }
 export function BitbucketComments({
+  provider = 'bitbucket',
   target,
   number,
   repositoryId,
+  currentUserId,
 }: {
+  provider?: 'bitbucket' | 'bitbucket-dc';
   target: { accountId: string; repository: ProviderPullOptions['repository'] };
   number: number;
   repositoryId: string;
+  currentUserId?: string;
 }) {
-  const [comments, setComments] = useState<ProviderBitbucketComment[]>([]);
+  const dc = provider === 'bitbucket-dc';
+  const [comments, setComments] = useState<AnyBitbucketComment[]>([]);
+  const [action, setAction] = useState<BitbucketCommentActionIntent>();
   const [page, setPage] = useState(1);
   const [next, setNext] = useState<number | null>(null);
   const [limited, setLimited] = useState(false);
@@ -149,13 +215,16 @@ export function BitbucketComments({
     void window.openkraken
       .request({
         id,
-        method: 'providerBitbucketPullComments',
+        method: dc ? 'providerBitbucketDcPullComments' : 'providerBitbucketPullComments',
         accountId: target.accountId,
         options: { repository: target.repository, number, repositoryId, page },
       })
       .then((result) => {
         if (!alive) return;
-        if (result.kind === 'providerBitbucketPullComments') {
+        if (
+          result.kind === 'providerBitbucketPullComments' ||
+          result.kind === 'providerBitbucketDcPullComments'
+        ) {
           setComments((previous) => [
             ...new Map(
               [...(page === 1 ? [] : previous), ...result.page.comments].map((comment) => [
@@ -185,20 +254,23 @@ export function BitbucketComments({
       alive = false;
       void window.openkraken.cancel(id);
     };
-  }, [target, number, repositoryId, page, attempt]);
-  useProviderPoll(pending, `${page}/${attempt}`, async (read) => {
+  }, [target.accountId, target.repository, dc, number, repositoryId, page, attempt]);
+  useProviderPoll(pending || !!action, `${page}/${attempt}`, async (read) => {
     const result = await pollNumberedPages(
       page,
       async (current) => {
         const response = await read({
-          method: 'providerBitbucketPullComments',
+          method: dc ? 'providerBitbucketDcPullComments' : 'providerBitbucketPullComments',
           accountId: target.accountId,
           options: { repository: target.repository, number, repositoryId, page: current },
         });
-        if (response.kind !== 'providerBitbucketPullComments')
+        if (
+          response.kind !== 'providerBitbucketPullComments' &&
+          response.kind !== 'providerBitbucketDcPullComments'
+        )
           throw new Error('Comments could not be refreshed.');
         return {
-          items: response.page.comments,
+          items: response.page.comments as AnyBitbucketComment[],
           nextPage: response.page.nextPage,
           limited: response.page.limited,
         };
@@ -306,7 +378,7 @@ export function BitbucketComments({
                   #{comment.id} · {comment.author?.name ?? 'Unavailable author'}
                 </strong>
                 <span>
-                  {comment.deleted
+                  {'deleted' in comment && comment.deleted
                     ? 'Comment deleted.'
                     : comment.body?.slice(0, 240) || 'Empty comment.'}
                 </span>
@@ -316,7 +388,7 @@ export function BitbucketComments({
                     : comment.inline
                       ? comment.inline.path
                       : 'General comment'}
-                  {comment.pending ? ' · Pending publication' : ''}
+                  {'pending' in comment && comment.pending ? ' · Pending publication' : ''}
                 </span>
               </div>
             );
@@ -330,6 +402,9 @@ export function BitbucketComments({
         </button>
       )}
       {limited && <p>Comment limit reached (10,000 comments).</p>}
+      <button type="button" disabled={pending} onClick={() => setAction({ action: 'comment' })}>
+        New comment
+      </button>
       <button
         disabled={pending}
         onClick={() => {
@@ -352,10 +427,33 @@ export function BitbucketComments({
         <SelectedComment
           comment={comment}
           parent={parent}
+          currentUserId={currentUserId}
+          onAction={setAction}
           onParent={(id) => {
             setQuery('');
             setSelected(id);
             setParentJump(id);
+          }}
+        />
+      )}
+      {action && (
+        <BitbucketCommentActionDialog
+          provider={provider}
+          accountId={target.accountId}
+          repository={target.repository}
+          number={number}
+          repositoryId={repositoryId}
+          intent={action}
+          close={(didChange) => {
+            setAction(undefined);
+            if (didChange) {
+              setComments([]);
+              setSelected(undefined);
+              setNext(null);
+              setPage(1);
+              setAttempt((value) => value + 1);
+              setActive(0);
+            }
           }}
         />
       )}
