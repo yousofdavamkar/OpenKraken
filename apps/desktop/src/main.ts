@@ -89,6 +89,9 @@ import {
   ProviderCredentialError,
   electronSecretProtection,
 } from './provider-vault.js';
+import { AiVault, AiCredentialError } from './ai-vault.js';
+import { AiService, AiServiceError } from './ai-service.js';
+import { AgentStatusService } from './agent-status.js';
 const htmlPath = join(__dirname, 'renderer', 'index.html');
 declare const __OPENKRAKEN_UPDATE_CONFIG__: UpdateConfiguration | null;
 let updates: Updates | undefined;
@@ -179,6 +182,9 @@ let commandMenu: CommandMenu | undefined;
 let contextMenu: ContextMenuController | undefined;
 let providers: ProviderService | undefined;
 const providerRequests = new Map<string, AbortController>();
+let aiService: AiService | undefined;
+const aiRequests = new Map<string, AbortController>();
+let agentStatus: AgentStatusService | undefined;
 const pending = new Map<
   string,
   {
@@ -214,6 +220,26 @@ function getProviders() {
     new BitbucketProvider(fetchProvider),
   ));
 }
+function getAiService() {
+  const settings = (appSettings ??= new AppSettings(app.getPath('userData')));
+  const fetchAi: typeof fetch = (input, init) =>
+    session
+      .fromPartition('openkraken-ai')
+      .fetch(input instanceof Request ? input.url : String(input), init);
+  return (aiService ??= new AiService(
+    settings,
+    new AiVault(app.getPath('userData'), electronSecretProtection(safeStorage)),
+    { fetchFn: fetchAi },
+  ));
+}
+function getAgentStatus() {
+  const settings = (appSettings ??= new AppSettings(app.getPath('userData')));
+  return (agentStatus ??= new AgentStatusService(app.getPath('userData'), settings, {
+    onChange: (event) => {
+      if (window && !window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, event);
+    },
+  }));
+}
 function startService() {
   const child = utilityProcess.fork(join(__dirname, 'git-service.cjs'), [app.getPath('userData')], {
     serviceName: 'OpenKraken Git',
@@ -244,6 +270,7 @@ function startService() {
         event.data.type === 'activityChanged' ||
         event.data.type === 'commandExecute' ||
         event.data.type === 'appearanceChanged' ||
+        event.data.type === 'agentStatusChanged' ||
         event.data.type === 'terminalData' ||
         event.data.type === 'terminalExit'
       )
@@ -663,6 +690,7 @@ export function startDesktop(
           inFlight.size > 1 ||
           pending.size ||
           providerRequests.size ||
+          aiRequests.size ||
           terminals.running
         )
           return {
@@ -977,6 +1005,78 @@ export function startDesktop(
               code: 'EXTERNAL_TOOL_LAUNCH',
               message:
                 error instanceof Error ? error.message : 'The external tool could not be launched.',
+            };
+          }
+        }
+        if (
+          request.method === 'aiRead' ||
+          request.method === 'aiSaveConfig' ||
+          request.method === 'aiPreview' ||
+          request.method === 'aiExecute' ||
+          request.method === 'aiDiscardPreview'
+        ) {
+          const ai = getAiService();
+          const controller = new AbortController();
+          if (request.method === 'aiPreview' || request.method === 'aiExecute')
+            aiRequests.set(request.id, controller);
+          try {
+            if (request.method === 'aiRead')
+              return resultSchema.parse({ kind: 'aiState', state: await ai.readState() });
+            if (request.method === 'aiSaveConfig')
+              return resultSchema.parse({
+                kind: 'aiState',
+                state: await ai.saveConfig(request.config),
+              });
+            if (request.method === 'aiDiscardPreview') {
+              ai.discardPreview(request.consentToken);
+              return resultSchema.parse({ kind: 'aiPreviewDiscarded' });
+            }
+            if (request.method === 'aiPreview') {
+              const preview = await ai.preview(
+                request.target,
+                (repoId) => openedRepositories.get(repoId) ?? draftRepositories.get(repoId)?.path,
+                controller.signal,
+              );
+              return resultSchema.parse({ kind: 'aiPreview', preview });
+            }
+            const output = await ai.execute(request.consentToken, controller.signal);
+            return resultSchema.parse({ kind: 'aiOutput', output });
+          } catch (error) {
+            if (
+              (error instanceof AiServiceError && error.code === 'CANCELLED') ||
+              (error instanceof Error && error.name === 'AbortError') ||
+              cancelled.has(request.id)
+            )
+              return { kind: 'cancelled' };
+            if (error instanceof AiServiceError || error instanceof AiCredentialError)
+              return { kind: 'error', code: error.code, message: error.message };
+            return {
+              kind: 'error',
+              code: 'AI_REQUEST_FAILED',
+              message: 'The AI assistant request could not be completed.',
+            };
+          }
+        }
+        if (request.method === 'agentStatusRead' || request.method === 'agentStatusSetEnabled') {
+          const statusService = getAgentStatus();
+          const repoPath = request.repoId
+            ? (openedRepositories.get(request.repoId) ??
+              draftRepositories.get(request.repoId)?.path)
+            : undefined;
+          try {
+            const state =
+              request.method === 'agentStatusSetEnabled'
+                ? await statusService.setEnabled(request.enabled, request.revision, repoPath)
+                : await statusService.readState(repoPath);
+            return resultSchema.parse({ kind: 'agentStatus', state });
+          } catch (error) {
+            return {
+              kind: 'error',
+              code: 'AGENT_STATUS_SETTINGS',
+              message:
+                error instanceof Error
+                  ? error.message
+                  : 'Coding-agent status settings could not be updated.',
             };
           }
         }
@@ -1946,6 +2046,7 @@ export function startDesktop(
         };
       } finally {
         providerRequests.delete(request.id);
+        aiRequests.delete(request.id);
       }
     };
     let firstMountPending = true;
@@ -2026,6 +2127,10 @@ export function startDesktop(
           // Saving tabs is best effort; a failure is reported through the tab state warning.
           if (tabMethods.has(request.method))
             void tabStore().opened(result.snapshot.repository.path);
+          void agentStatus?.setActiveRepository({
+            id: result.snapshot.repository.id,
+            path: result.snapshot.repository.path,
+          });
         }
         // Serialize after validation and before both renderer IPC and isolated-world copying.
         if (format === 'history-page' && result.kind === 'page') return encodeHistoryPage(result);
@@ -2047,9 +2152,11 @@ export function startDesktop(
         cancelled.add(id);
         service?.postMessage({ id });
         providerRequests.get(id)?.abort();
+        aiRequests.get(id)?.abort();
       }
     });
     appSettings ??= new AppSettings(app.getPath('userData'));
+    await getAgentStatus().initialize();
     activateAppearance(await appSettings.readAppearance());
     nativeTheme.on('updated', updateWindowBackground);
     activity = new ActivityLog(app.getPath('userData'), (completed) => {
@@ -2109,6 +2216,7 @@ export function startDesktop(
     providers?.deviceCancel();
     providers?.gitlabCancel();
     for (const controller of providerRequests.values()) controller.abort();
+    for (const controller of aiRequests.values()) controller.abort();
     if (
       !service &&
       !providers &&
@@ -2119,7 +2227,8 @@ export function startDesktop(
       !workingFileDrafts &&
       !crashReports &&
       !updates &&
-      !terminals.size
+      !terminals.size &&
+      !agentStatus
     )
       return;
     event.preventDefault();
@@ -2141,6 +2250,7 @@ export function startDesktop(
       workingFileDrafts?.idle(),
       terminals.close(),
       externalTools.close(),
+      agentStatus?.close(),
     ]).then(() => activity?.idle());
     let serviceTimer: ReturnType<typeof setTimeout>;
     const serviceDeadline = new Promise<void>((resolve) => {

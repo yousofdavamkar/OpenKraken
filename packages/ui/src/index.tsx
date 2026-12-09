@@ -14,6 +14,16 @@ import { AvatarSettings } from './avatars.js';
 import { Appearance } from './appearance.js';
 import { ExternalToolsControl } from './external-tools.js';
 import { PreferencesControl } from './preferences-dialog.js';
+import {
+  AiAssistantControl,
+  AiExplainCommitButton,
+  initializeAiAssistant,
+} from './ai-assistant.js';
+import {
+  AgentStatusControl,
+  AgentStatusFooterBadge,
+  initializeAgentStatus,
+} from './agent-status.js';
 import { initializeUserPreferences } from './user-preferences.js';
 import { CrashReporting } from './crash-reporting.js';
 import { reportRendererFailure } from './report-failure.js';
@@ -53,6 +63,8 @@ function App() {
       .request({ id: crypto.randomUUID(), method: 'updatesStarted' })
       .catch(() => {});
     void initializeUserPreferences();
+    initializeAiAssistant();
+    initializeAgentStatus();
   }, []);
   const {
     snapshot,
@@ -160,6 +172,8 @@ function App() {
           <Appearance />
           <ExternalToolsControl />
           <PreferencesControl />
+          <AiAssistantControl />
+          <AgentStatusControl />
           <CrashReporting />
           <Activity />
           <DiagnosticsControl />
@@ -359,11 +373,18 @@ function App() {
                   </p>
                   <pre>{detail.body}</pre>
                   {/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(detail.oid) && (
-                    <CommitFilesPanel
-                      key={`${snapshot.repository.id}:${detail.oid}`}
-                      repoId={snapshot.repository.id}
-                      oid={detail.oid}
-                    />
+                    <>
+                      <AiExplainCommitButton
+                        key={`ai-explain:${snapshot.repository.id}:${detail.oid}`}
+                        repoId={snapshot.repository.id}
+                        oid={detail.oid}
+                      />
+                      <CommitFilesPanel
+                        key={`${snapshot.repository.id}:${detail.oid}`}
+                        repoId={snapshot.repository.id}
+                        oid={detail.oid}
+                      />
+                    </>
                   )}
                 </section>
               )}
@@ -396,6 +417,7 @@ function App() {
               {snapshot.repository.isSparse ? ' · sparse checkout' : ''}
             </span>
             <ConflictPredictionBadge />
+            <AgentStatusFooterBadge />
             <span>
               {snapshot.status.upstream
                 ? `${snapshot.status.upstream} · ↑${snapshot.status.ahead} ↓${snapshot.status.behind}`

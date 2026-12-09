@@ -23,6 +23,7 @@ import { DiscardDialog } from './discard-dialog.js';
 import { WorkingDiffDialog } from './working-diff.js';
 import { useRepository, waitForBackground } from './store.js';
 import { useCommitDraft } from './commit-draft.js';
+import { AiActionDialog, isAiReady, useAiAssistant } from './ai-assistant.js';
 const WorkingFileDraftList = lazy(() =>
   import('./working-file-draft-list.js').then((module) => ({
     default: module.WorkingFileDraftList,
@@ -44,6 +45,9 @@ export function WorkingTreePanel() {
   const [conflict, setConflict] = useState<ConflictPreview>();
   const [preview, setPreview] = useState<WorkingDiff>();
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [aiCommitOpen, setAiCommitOpen] = useState(false);
+  const aiState = useAiAssistant((store) => store.state);
+  const aiReady = isAiReady(aiState);
   const previewSequence = useRef(0);
   const setState = (state: WorkingState) => useRepository.setState({ workingState: state });
   const commitDraft = useCommitDraft(snapshot?.repository.id);
@@ -583,6 +587,16 @@ export function WorkingTreePanel() {
                 }}
               />
             </label>
+            {aiReady && (
+              <CommandButton
+                command="ai.commitMessage"
+                type="button"
+                disabled={!!busy || !commitDraft.ready || !staged.length}
+                onClick={() => setAiCommitOpen(true)}
+              >
+                Generate commit message
+              </CommandButton>
+            )}
             <p role="status" aria-label="Commit draft status">
               {commitDraft.status}
             </p>
@@ -655,6 +669,21 @@ export function WorkingTreePanel() {
               <span>✓</span>
               <p>Working tree clean</p>
             </div>
+          )}
+          {aiCommitOpen && (
+            <AiActionDialog
+              target={{ action: 'commitMessage', repoId }}
+              applyLabel="Insert into commit message"
+              onApply={(output) => {
+                if (output.action === 'commitMessage') {
+                  draftVersion.current++;
+                  commitDraft.change(
+                    amend ? { amendMessage: output.message } : { message: output.message },
+                  );
+                }
+              }}
+              onClose={() => setAiCommitOpen(false)}
+            />
           )}
         </>
       )}

@@ -3,13 +3,20 @@ import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/prom
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  agentStatusSettingsSchema,
+  aiSettingsSchema,
   commandUsageSchema,
   appearanceSettingsSchema,
+  defaultAiBaseUrls,
+  defaultAiModels,
   externalToolsSettingsSchema,
   maxRepoPreferencesEntries,
   repoPreferencesEntrySchema,
   repoPreferencesMapSchema,
   userPreferencesSettingsSchema,
+  type AgentStatusSettings,
+  type AiProvider,
+  type AiSettings,
   type AppearanceSettings,
   type AutoFetchInterval,
   type ExternalDiffSelection,
@@ -40,6 +47,8 @@ const diskSchema = z
     appearance: appearanceSettingsSchema.optional(),
     externalTools: externalToolsSettingsSchema.optional(),
     preferences: userPreferencesSettingsSchema.optional(),
+    ai: aiSettingsSchema.optional(),
+    agentStatus: agentStatusSettingsSchema.optional(),
   })
   .strict();
 const halfLife = 14 * 24 * 60 * 60 * 1000;
@@ -60,6 +69,19 @@ export class AppSettings {
     repoPreferences: {},
   };
   private preferencesInitialized = false;
+  private ai: AiSettings = {
+    revision: 0,
+    enabled: false,
+    provider: 'openai-compatible',
+    baseUrl: defaultAiBaseUrls['openai-compatible'],
+    model: defaultAiModels['openai-compatible'],
+  };
+  private aiSaved = false;
+  private agentStatus: AgentStatusSettings = {
+    revision: 0,
+    enabled: false,
+  };
+  private agentStatusSaved = false;
   private file: string;
   private source: string | null = null;
   private state: CommandPreferences = {
@@ -103,6 +125,14 @@ export class AppSettings {
         if (disk.preferences) {
           this.preferences = disk.preferences;
           this.preferencesInitialized = true;
+        }
+        if (disk.ai) {
+          this.ai = disk.ai;
+          this.aiSaved = true;
+        }
+        if (disk.agentStatus) {
+          this.agentStatus = disk.agentStatus;
+          this.agentStatusSaved = true;
         }
         this.state = {
           ...this.state,
@@ -283,6 +313,54 @@ export class AppSettings {
       };
     });
   }
+  async readAiSettings() {
+    await this.read();
+    return { ...structuredClone(this.ai), warning: this.state.warning };
+  }
+  saveAiSettings(
+    input: { enabled: boolean; provider: AiProvider; baseUrl: string; model: string },
+    revision: number,
+  ) {
+    return this.enqueue(async () => {
+      if (revision !== this.ai.revision)
+        throw new Error('AI assistant settings changed. Reopen the dialog before saving.');
+      const ai = aiSettingsSchema.parse({
+        revision: revision + 1,
+        enabled: input.enabled,
+        provider: input.provider,
+        baseUrl: input.baseUrl,
+        model: input.model,
+      });
+      await this.persist(this.state, {
+        ai,
+        saveAi: true,
+        repair: true,
+        initializeCommands: false,
+      });
+      return { ...structuredClone(this.ai), warning: this.state.warning };
+    });
+  }
+  async readAgentStatusSettings() {
+    await this.read();
+    return { ...structuredClone(this.agentStatus), warning: this.state.warning };
+  }
+  saveAgentStatusSettings(enabled: boolean, revision: number) {
+    return this.enqueue(async () => {
+      if (revision !== this.agentStatus.revision)
+        throw new Error('Coding-agent status settings changed. Reopen the dialog before saving.');
+      const agentStatus = agentStatusSettingsSchema.parse({
+        revision: revision + 1,
+        enabled,
+      });
+      await this.persist(this.state, {
+        agentStatus,
+        saveAgentStatus: true,
+        repair: true,
+        initializeCommands: false,
+      });
+      return { ...structuredClone(this.agentStatus), warning: this.state.warning };
+    });
+  }
   idle() {
     return this.writes.catch(() => {});
   }
@@ -295,12 +373,18 @@ export class AppSettings {
       saveExternalTools = false,
       preferences = this.preferences,
       initializePreferences = false,
+      ai = this.ai,
+      saveAi = false,
+      agentStatus = this.agentStatus,
+      saveAgentStatus = false,
       initializeCommands = true,
     } = {},
   ) {
     const initialized = initializeCommands || next.initialized;
     const keepExternalTools = saveExternalTools || this.externalToolsSaved;
     const keepPreferences = initializePreferences || this.preferencesInitialized;
+    const keepAi = saveAi || this.aiSaved;
+    const keepAgentStatus = saveAgentStatus || this.agentStatusSaved;
     if (this.state.warning === 'unreadable' || (this.state.warning === 'corrupt' && !repair))
       throw new Error('Settings could not be read. Repair the settings before saving changes.');
     if ((await this.readSource()) !== this.source)
@@ -314,6 +398,8 @@ export class AppSettings {
         appearance,
         ...(keepExternalTools ? { externalTools } : {}),
         ...(keepPreferences ? { preferences } : {}),
+        ...(keepAi ? { ai } : {}),
+        ...(keepAgentStatus ? { agentStatus } : {}),
       }),
       null,
       2,
@@ -343,6 +429,10 @@ export class AppSettings {
       this.externalToolsSaved = keepExternalTools;
       this.preferences = preferences;
       this.preferencesInitialized = keepPreferences;
+      this.ai = ai;
+      this.aiSaved = keepAi;
+      this.agentStatus = agentStatus;
+      this.agentStatusSaved = keepAgentStatus;
     } finally {
       await rm(temporary, { force: true });
     }

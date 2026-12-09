@@ -1,5 +1,7 @@
 import { ProviderDraftEncryptionUnavailable, usePullDraft } from './review-draft.js';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { AiActionDialog, isAiReady, useAiAssistant } from './ai-assistant.js';
+import { useRepository } from './store.js';
 import {
   providerCreatePullSchema,
   type PullDraft,
@@ -68,6 +70,10 @@ export function PullCreationDialog({
   const [templateAttempt, setTemplateAttempt] = useState(0),
     [templatePath, setTemplatePath] = useState('');
   const [templateBody, setTemplateBody] = useState<string>();
+  const [aiDraftOpen, setAiDraftOpen] = useState(false);
+  const aiState = useAiAssistant((store) => store.state);
+  const aiReady = isAiReady(aiState);
+  const localRepoId = useRepository((store) => store.snapshot?.repository.id);
   // A provider reply and an input event can both arrive before React paints either edit.
   const draftState = useRef({ fields, dirty: false, baseEdited: false });
   const replaceFields = (next: typeof fields) => {
@@ -462,6 +468,11 @@ export function PullCreationDialog({
             }}
           />
         </label>
+        {aiReady && localRepoId && !result && !uncertain && !revision && (
+          <button type="button" disabled={locked} onClick={() => setAiDraftOpen(true)}>
+            Draft {abbreviation} with AI
+          </button>
+        )}
         <label>
           <input
             type="checkbox"
@@ -689,6 +700,22 @@ export function PullCreationDialog({
               </button>
             ))}
         </div>
+      )}
+      {aiDraftOpen && localRepoId && (
+        <AiActionDialog
+          target={{
+            action: 'draftPullRequest',
+            repoId: localRepoId,
+            ...(base.trim() ? { baseRef: base.trim() } : {}),
+          }}
+          applyLabel={`Insert into ${noun} request`}
+          onApply={(output) => {
+            if (output.action === 'draftPullRequest') {
+              edit({ title: output.title, body: output.description });
+            }
+          }}
+          onClose={() => setAiDraftOpen(false)}
+        />
       )}
     </dialog>
   );
