@@ -22,18 +22,23 @@ export type PullContext = {
   detail: ProviderPullDetails;
 };
 
+type PatchAnchor = { row: number; hunk: number; line: number; side: 'LEFT' | 'RIGHT' };
+
 function Patch({ text, context, path }: { text: string; context: PullContext; path: string }) {
-  const [anchor, setAnchor] = useState<{ line: number; side: 'LEFT' | 'RIGHT' }>();
+  const [selection, setSelection] = useState<{ start: PatchAnchor; end: PatchAnchor }>();
+  const [pinnedStart, setPinnedStart] = useState<PatchAnchor>();
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
-    setAnchor(undefined);
+    setSelection(undefined);
+    setPinnedStart(undefined);
     const document = EditorState.create({ doc: text });
-    const anchors = new Map<number, { line: number; side: 'LEFT' | 'RIGHT' }>();
+    const anchors = new Map<number, PatchAnchor>();
     let oldLine = 0,
       newLine = 0,
       oldRemaining = 0,
-      newRemaining = 0;
+      newRemaining = 0,
+      hunk = -1;
     for (let i = 1; i <= document.doc.lines; i++) {
       const line = document.doc.line(i).text;
       const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -42,14 +47,15 @@ function Patch({ text, context, path }: { text: string; context: PullContext; pa
         oldRemaining = Number(header[2] ?? 1);
         newLine = Number(header[3]);
         newRemaining = Number(header[4] ?? 1);
+        hunk++;
       } else if (line.startsWith('-') && oldRemaining > 0) {
-        anchors.set(i, { line: oldLine++, side: 'LEFT' });
+        anchors.set(i, { row: i, hunk, line: oldLine++, side: 'LEFT' });
         oldRemaining--;
       } else if (line.startsWith('+') && newRemaining > 0) {
-        anchors.set(i, { line: newLine++, side: 'RIGHT' });
+        anchors.set(i, { row: i, hunk, line: newLine++, side: 'RIGHT' });
         newRemaining--;
       } else if (line.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
-        anchors.set(i, { line: newLine++, side: 'RIGHT' });
+        anchors.set(i, { row: i, hunk, line: newLine++, side: 'RIGHT' });
         oldLine++;
         oldRemaining--;
         newRemaining--;
@@ -76,10 +82,19 @@ function Patch({ text, context, path }: { text: string; context: PullContext; pa
         doc: text,
         extensions: [
           EditorView.updateListener.of((update) => {
-            if (update.selectionSet)
-              setAnchor(
-                anchors.get(update.state.doc.lineAt(update.state.selection.main.head).number),
-              );
+            if (!update.selectionSet) return;
+            const range = update.state.selection.main;
+            const fromNo = update.state.doc.lineAt(range.from).number;
+            const toNo = update.state.doc.lineAt(range.to).number;
+            const headNo = update.state.doc.lineAt(range.head).number;
+            const start = anchors.get(fromNo);
+            const end = anchors.get(toNo);
+            if (start && end && start.hunk === end.hunk) {
+              setSelection({ start, end });
+            } else {
+              const single = anchors.get(headNo);
+              setSelection(single ? { start: single, end: single } : undefined);
+            }
           }),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
@@ -93,15 +108,70 @@ function Patch({ text, context, path }: { text: string; context: PullContext; pa
     });
     return () => view.destroy();
   }, [text]);
+  const anchor = selection?.end;
+  const effectiveStart =
+    pinnedStart && anchor && pinnedStart.hunk === anchor.hunk && pinnedStart.row !== anchor.row
+      ? pinnedStart.row < anchor.row
+        ? pinnedStart
+        : anchor
+      : selection && selection.start.row !== selection.end.row
+        ? selection.start
+        : undefined;
+  const effectiveEnd =
+    pinnedStart && anchor && pinnedStart.hunk === anchor.hunk && pinnedStart.row !== anchor.row
+      ? pinnedStart.row < anchor.row
+        ? anchor
+        : pinnedStart
+      : anchor;
+  const isRange =
+    !!effectiveStart &&
+    !!effectiveEnd &&
+    (effectiveStart.side !== effectiveEnd.side || effectiveStart.line < effectiveEnd.line);
+  const target: ProviderCommentTarget | undefined =
+    isRange && effectiveStart && effectiveEnd
+      ? {
+          kind: 'line',
+          path,
+          line: effectiveEnd.line,
+          side: effectiveEnd.side,
+          startLine: effectiveStart.line,
+          startSide: effectiveStart.side,
+        }
+      : anchor
+        ? { kind: 'line', path, line: anchor.line, side: anchor.side }
+        : undefined;
   return (
     <>
       <div ref={host} className="pr-patch" />
-      {anchor ? (
+      {anchor && target ? (
         <>
-          <p>
-            Selected {anchor.side === 'LEFT' ? 'old' : 'new'} line {anchor.line} in {path}
-          </p>
-          <WriteComment context={context} target={{ kind: 'line', path, ...anchor }} />
+          {isRange && effectiveStart && effectiveEnd ? (
+            <p>
+              Selected range: {effectiveStart.side === 'LEFT' ? 'old' : 'new'} line{' '}
+              {effectiveStart.line} → {effectiveEnd.side === 'LEFT' ? 'old' : 'new'} line{' '}
+              {effectiveEnd.line} in {path}
+            </p>
+          ) : (
+            <p>
+              Selected {anchor.side === 'LEFT' ? 'old' : 'new'} line {anchor.line} in {path}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <WriteComment
+              context={context}
+              target={target}
+              label={isRange ? 'Comment on selected lines' : 'Comment on selected line'}
+            />
+            {pinnedStart ? (
+              <button type="button" onClick={() => setPinnedStart(undefined)}>
+                Clear range start
+              </button>
+            ) : (
+              <button type="button" onClick={() => setPinnedStart(anchor)}>
+                Start range here
+              </button>
+            )}
+          </div>
         </>
       ) : (
         <p>Select a patch line to comment.</p>
@@ -305,6 +375,11 @@ export function PullFiles({ context }: { context: PullContext }) {
         <section aria-label="Selected file patch">
           <h4>{file.path}</h4>
           {file.previousPath && <p>Previously: {file.previousPath}</p>}
+          <WriteComment
+            context={context}
+            target={{ kind: 'file', path: file.path }}
+            label="Comment on file"
+          />
           {file.patch === null ? (
             <p>No patch was supplied by the provider.</p>
           ) : (
@@ -642,7 +717,11 @@ function ReviewDialog({
         <p>
           {target.kind === 'reply'
             ? `Reply to thread #${target.commentId}`
-            : `${target.path} · ${target.side} line ${target.line}`}
+            : target.kind === 'file'
+              ? `${target.path} · File comment`
+              : target.startLine !== undefined && target.startSide !== undefined
+                ? `${target.path} · ${target.startSide} line ${target.startLine} → ${target.side} line ${target.line}`
+                : `${target.path} · ${target.side} line ${target.line}`}
         </p>
       )}
       <p>
@@ -833,9 +912,11 @@ export function WriteReview({
 export function WriteComment({
   context,
   target,
+  label = 'Comment on selected line',
 }: {
   context: PullContext;
   target: ProviderCommentTarget;
+  label?: string;
 }) {
   const [opened, setOpened] = useState(false);
   return (
@@ -844,7 +925,7 @@ export function WriteComment({
         disabled={context.detail.state !== 'open' || context.detail.merged}
         onClick={() => setOpened(true)}
       >
-        Comment on selected line
+        {label}
       </button>
       {opened && (
         <ReviewDialog

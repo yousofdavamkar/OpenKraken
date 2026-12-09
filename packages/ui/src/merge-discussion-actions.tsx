@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
+  formatGitLabSuggestion,
   providerMergeDiscussionActionSchema,
   type ProviderMergeInlinePosition,
   type ProviderMergeDiscussionPreview,
@@ -11,10 +12,17 @@ import {
 } from '@openkraken/ipc-contract';
 
 export type MergeDiscussionIntent =
-  | { action: 'inline'; position: ProviderMergeInlinePosition; page: number }
+  | {
+      action: 'inline';
+      position: ProviderMergeInlinePosition;
+      page: number;
+      suggestionLines?: string[];
+    }
   | { action: 'comment' }
   | { action: 'reply'; discussionId: string }
-  | { action: 'resolve'; discussionId: string; resolved: boolean };
+  | { action: 'resolve'; discussionId: string; resolved: boolean }
+  | { action: 'editNote'; discussionId: string; noteId: number; initialBody: string }
+  | { action: 'deleteNote'; discussionId: string; noteId: number; previewBody: string };
 type Page = Extract<Result, { kind: 'providerMergeRequestDiscussions' }>['page'];
 export function MergeDiscussionActionDialog({
   accountId,
@@ -34,7 +42,7 @@ export function MergeDiscussionActionDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const bodyId = useId();
   const request = useRef<string | undefined>(undefined);
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(intent.action === 'editNote' ? intent.initialBody : '');
   const [dirty, setDirty] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,20 +63,82 @@ export function MergeDiscussionActionDialog({
   }, []);
   const label =
     intent.action === 'inline'
-      ? 'Inline discussion'
+      ? intent.position.kind === 'file'
+        ? 'File discussion'
+        : 'Inline discussion'
       : intent.action === 'comment'
         ? 'New discussion'
         : intent.action === 'reply'
           ? 'Reply to discussion'
-          : intent.resolved
-            ? 'Resolve discussion'
-            : 'Reopen discussion';
-  const draft = providerMergeDiscussionActionSchema.safeParse({
-    repository,
-    number,
-    ...intent,
-    ...(intent.action === 'resolve' ? {} : { body }),
-  });
+          : intent.action === 'editNote'
+            ? `Edit note #${intent.noteId}`
+            : intent.action === 'deleteNote'
+              ? `Delete note #${intent.noteId}`
+              : intent.resolved
+                ? 'Resolve discussion'
+                : 'Reopen discussion';
+  const payload =
+    intent.action === 'inline'
+      ? {
+          repository,
+          number,
+          action: 'inline' as const,
+          position: intent.position,
+          page: intent.page,
+          body,
+        }
+      : intent.action === 'comment'
+        ? { repository, number, action: 'comment' as const, body }
+        : intent.action === 'reply'
+          ? {
+              repository,
+              number,
+              action: 'reply' as const,
+              discussionId: intent.discussionId,
+              body,
+            }
+          : intent.action === 'editNote'
+            ? {
+                repository,
+                number,
+                action: 'editNote' as const,
+                discussionId: intent.discussionId,
+                noteId: intent.noteId,
+                body,
+              }
+            : intent.action === 'deleteNote'
+              ? {
+                  repository,
+                  number,
+                  action: 'deleteNote' as const,
+                  discussionId: intent.discussionId,
+                  noteId: intent.noteId,
+                }
+              : {
+                  repository,
+                  number,
+                  action: 'resolve' as const,
+                  discussionId: intent.discussionId,
+                  resolved: intent.resolved,
+                };
+  const draft = providerMergeDiscussionActionSchema.safeParse(payload);
+  const canSuggest =
+    intent.action === 'inline' &&
+    intent.position.kind !== 'file' &&
+    intent.position.newLine !== null &&
+    !!intent.suggestionLines?.length;
+  const insertSuggestion = () => {
+    if (!canSuggest || intent.action !== 'inline' || !intent.suggestionLines?.length) return;
+    const snippet = formatGitLabSuggestion(
+      intent.suggestionLines,
+      Math.max(0, intent.suggestionLines.length - 1),
+      0,
+    );
+    setBody((current) =>
+      current.trim() ? `${current.replace(/\s+$/, '')}\n\n${snippet}` : snippet,
+    );
+    setDirty(true);
+  };
   const review = async () => {
     if (request.current || !draft.success) return;
     const id = crypto.randomUUID();
@@ -190,11 +260,27 @@ export function MergeDiscussionActionDialog({
         <InlineLocation position={intent.position} label="Selected inline location" />
       )}
       <fieldset disabled={busy || !!prepared || !!result || uncertain}>
-        <legend>{intent.action === 'resolve' ? 'Resolution change' : 'Draft'}</legend>
+        <legend>
+          {intent.action === 'resolve'
+            ? 'Resolution change'
+            : intent.action === 'deleteNote'
+              ? 'Delete note'
+              : 'Draft'}
+        </legend>
         {intent.action === 'resolve' ? (
           <p>{intent.resolved ? 'Resolve' : 'Reopen'} the selected thread.</p>
+        ) : intent.action === 'deleteNote' ? (
+          <>
+            <p>Delete note #{intent.noteId} from this discussion? This cannot be undone here.</p>
+            <pre>{intent.previewBody}</pre>
+          </>
         ) : (
           <>
+            {canSuggest && (
+              <button type="button" onClick={insertSuggestion}>
+                Insert code suggestion
+              </button>
+            )}
             <label htmlFor={bodyId}>Comment</label>
             <textarea
               id={bodyId}
@@ -227,6 +313,8 @@ export function MergeDiscussionActionDialog({
           )}
           {prepared.intent.action === 'resolve' ? (
             <p>New state: {prepared.intent.resolved ? 'Resolved' : 'Unresolved'}</p>
+          ) : prepared.intent.action === 'deleteNote' ? (
+            <p>Confirm deleting note #{prepared.intent.noteId}.</p>
           ) : (
             <pre>{prepared.intent.body}</pre>
           )}
@@ -242,13 +330,17 @@ export function MergeDiscussionActionDialog({
               ? `Created discussion #${result.discussion.notes[0]!.id}.`
               : result.kind === 'replied'
                 ? `Posted reply #${result.note.id}.`
-                : intent.action === 'resolve' && intent.resolved
-                  ? 'Discussion resolved.'
-                  : 'Discussion reopened.'}
+                : result.kind === 'edited'
+                  ? `Updated note #${result.note.id}.`
+                  : result.kind === 'deleted'
+                    ? `Deleted note #${result.noteId}.`
+                    : intent.action === 'resolve' && intent.resolved
+                      ? 'Discussion resolved.'
+                      : 'Discussion reopened.'}
           </p>
-          {result.kind === 'replied' ? (
+          {result.kind === 'replied' || result.kind === 'edited' ? (
             <pre>{result.note.body}</pre>
-          ) : (
+          ) : result.kind === 'deleted' ? null : (
             renderDiscussion(result.discussion)
           )}
         </section>
@@ -381,14 +473,32 @@ function InlineLocation({
       <p>
         {position.oldPath} → {position.newPath}
       </p>
-      <p>
-        {position.oldLine !== null && `Old line ${position.oldLine}`}
-        {position.oldLine !== null && position.newLine !== null && ' · '}
-        {position.newLine !== null && `New line ${position.newLine}`}
-      </p>
+      {position.kind === 'file' ? (
+        <p>File-level discussion</p>
+      ) : (
+        <>
+          <p>
+            {position.oldLine !== null && `Old line ${position.oldLine}`}
+            {position.oldLine !== null && position.newLine !== null && ' · '}
+            {position.newLine !== null && `New line ${position.newLine}`}
+          </p>
+          {position.range && (
+            <p>
+              Range: {position.range.start.side} line{' '}
+              {position.range.start.side === 'old'
+                ? position.range.start.oldLine
+                : position.range.start.newLine}{' '}
+              → {position.range.end.side} line{' '}
+              {position.range.end.side === 'old'
+                ? position.range.end.oldLine
+                : position.range.end.newLine}
+            </p>
+          )}
+        </>
+      )}
       {text !== undefined && (
         <>
-          <pre>{text}</pre>
+          {text && <pre>{text}</pre>}
           <details>
             <summary>Reviewed diff revisions</summary>
             <p>

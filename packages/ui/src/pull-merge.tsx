@@ -5,7 +5,9 @@ import {
   providerMergePullSchema,
   type ProviderMergeMethod,
   type ProviderMergePreview,
+  type ProviderMergeQueueEntry,
   type ProviderPullDetails,
+  type ProviderPullMergeQueueState,
   type ProviderPullOptions,
 } from '@openkraken/ipc-contract';
 type Target = {
@@ -57,6 +59,12 @@ export function GitHubMergeDialog({
   const [sha, setSha] = useState<string>();
   const [observed, setObserved] = useState<ProviderPullDetails>();
   const [changed, setChanged] = useState(false);
+  const [queueState, setQueueState] = useState<ProviderPullMergeQueueState>();
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueError, setQueueError] = useState('');
+  const [confirmEnqueue, setConfirmEnqueue] = useState(false);
+  const [enqueuedEntry, setEnqueuedEntry] = useState<ProviderMergeQueueEntry>();
+  const [enqueueUncertain, setEnqueueUncertain] = useState(false);
   useEffect(() => {
     dialog.current?.showModal();
     return () => {
@@ -73,6 +81,11 @@ export function GitHubMergeDialog({
     setPreview(undefined);
     setConfirmed(false);
     setMustRefresh(false);
+    setQueueState(undefined);
+    setQueueError('');
+    setConfirmEnqueue(false);
+    setEnqueuedEntry(undefined);
+    setEnqueueUncertain(false);
     void window.openkraken
       .request({
         id,
@@ -198,6 +211,82 @@ export function GitHubMergeDialog({
       setBusy(false);
     }
   };
+  const checkMergeQueue = async () => {
+    if (busy || queueBusy || !current) return;
+    const id = crypto.randomUUID();
+    setQueueBusy(true);
+    setQueueError('');
+    setConfirmEnqueue(false);
+    try {
+      const response = await window.openkraken.request({
+        id,
+        method: 'providerPullMergeQueue',
+        accountId: target.accountId,
+        options: {
+          repository: target.repository,
+          number: target.number,
+          head: current.head.sha,
+          baseRef: current.base.ref,
+        },
+      });
+      if (response.kind === 'providerPullMergeQueue') {
+        setQueueState(response.queue);
+        setEnqueueUncertain(false);
+      } else if (response.kind === 'error') {
+        setQueueError(response.message);
+      }
+    } catch {
+      setQueueError('Merge queue status could not be loaded.');
+    } finally {
+      setQueueBusy(false);
+    }
+  };
+  const enqueue = async () => {
+    if (busy || queueBusy || !current || !queueState?.eligible || !confirmEnqueue) return;
+    const id = crypto.randomUUID();
+    setQueueBusy(true);
+    setQueueError('');
+    try {
+      const response = await window.openkraken.request({
+        id,
+        method: 'providerEnqueuePullRequest',
+        accountId: target.accountId,
+        options: {
+          repository: target.repository,
+          number: target.number,
+          head: current.head.sha,
+          baseRef: current.base.ref,
+        },
+      });
+      if (response.kind === 'providerPullEnqueued') {
+        setEnqueuedEntry(response.entry);
+        setQueueState((prev) =>
+          prev ? { ...prev, entry: response.entry, eligible: false } : prev,
+        );
+        setConfirmEnqueue(false);
+        setChanged(true);
+      } else if (response.kind === 'error') {
+        setQueueError(response.message);
+        setConfirmEnqueue(false);
+        if (response.code === 'PROVIDER_WRITE_UNCERTAIN') {
+          setEnqueueUncertain(true);
+          setChanged(true);
+        }
+      } else if (response.kind === 'cancelled') {
+        setQueueError('Merge queue request cancelled.');
+        setConfirmEnqueue(false);
+      }
+    } catch {
+      setQueueError(
+        'The merge queue result is unknown. Check merge queue status before trying again.',
+      );
+      setConfirmEnqueue(false);
+      setEnqueueUncertain(true);
+      setChanged(true);
+    } finally {
+      setQueueBusy(false);
+    }
+  };
   const check = async () => {
     const id = crypto.randomUUID();
     request.current = id;
@@ -262,6 +351,97 @@ export function GitHubMergeDialog({
             </p>
           )}
           {reason && <p role="alert">{reason}</p>}
+          <section aria-label="Merge queue">
+            <button
+              type="button"
+              disabled={busy || queueBusy || !!sha}
+              onClick={() => void checkMergeQueue()}
+            >
+              {queueState ? 'Refresh merge queue' : 'Check merge queue'}
+            </button>
+            {queueBusy && <p role="status">Checking merge queue…</p>}
+            {queueError && <p role="alert">{queueError}</p>}
+            {queueState && (
+              <>
+                <p>
+                  Merge queue for <code>{queueState.baseRef}</code>:{' '}
+                  {queueState.queueAvailable
+                    ? `Enabled${queueState.queueEntriesCount !== null ? ` (${queueState.queueEntriesCount} queued)` : ''}`
+                    : 'Not configured'}{' '}
+                  · Status: {queueState.mergeStateStatus}
+                </p>
+                {queueState.autoMerge && (
+                  <p>
+                    Auto-merge enabled
+                    {queueState.autoMerge.mergeMethod
+                      ? ` (${queueState.autoMerge.mergeMethod})`
+                      : ''}
+                    .
+                  </p>
+                )}
+                {queueState.entry && (
+                  <p role="status">
+                    In merge queue · State: {queueState.entry.state}
+                    {queueState.entry.position !== null
+                      ? ` · Position #${queueState.entry.position}`
+                      : ''}
+                    {queueState.entry.estimatedTimeToMerge !== null
+                      ? ` · Est. ${queueState.entry.estimatedTimeToMerge}s`
+                      : ''}
+                  </p>
+                )}
+                {enqueuedEntry && (
+                  <p role="status">
+                    Added pull request #{target.number} to the merge queue ({enqueuedEntry.state}
+                    {enqueuedEntry.position !== null ? `, position #${enqueuedEntry.position}` : ''}
+                    ).
+                  </p>
+                )}
+                {enqueueUncertain && (
+                  <p>
+                    The enqueue result is uncertain. Refresh merge queue status before retrying.
+                  </p>
+                )}
+                {queueState.eligible &&
+                  !enqueuedEntry &&
+                  !enqueueUncertain &&
+                  !sha &&
+                  (confirmEnqueue ? (
+                    <section aria-label="Confirm add to merge queue">
+                      <p>
+                        Add pull request #{target.number} at commit <code>{queueState.head}</code>{' '}
+                        to the merge queue for <code>{queueState.baseRef}</code>?
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busy || queueBusy}
+                        onClick={() => setConfirmEnqueue(false)}
+                      >
+                        Cancel enqueue
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || queueBusy}
+                        onClick={() => void enqueue()}
+                      >
+                        Confirm add to merge queue
+                      </button>
+                    </section>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || queueBusy || confirmed}
+                      onClick={() => {
+                        setQueueError('');
+                        setConfirmEnqueue(true);
+                      }}
+                    >
+                      Add to merge queue
+                    </button>
+                  ))}
+              </>
+            )}
+          </section>
           <fieldset disabled={!recovery.ready || busy || confirmed || !!sha || uncertain}>
             <legend>Merge method and message</legend>
             <label>

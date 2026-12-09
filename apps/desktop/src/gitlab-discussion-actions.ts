@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto';
 import { MergeRequestDiscussions } from '@gitbeaker/rest';
 import type { BaseResourceOptions } from '@gitbeaker/requester-utils';
 import {
-  providerPatchLines,
-  providerMergeRequestPositionSchema,
   providerMergeDiscussionActionSchema,
   providerWriteMergeDiscussionSchema,
   providerMergeDiscussionPreviewSchema,
@@ -14,13 +12,19 @@ import {
 import { loadMergeRequest, type GitLabRead } from './gitlab-merges.js';
 import { parseMergeDiscussion, parseMergeNote } from './gitlab-discussions.js';
 import { loadMergeRequestFiles } from './gitlab-files.js';
+import {
+  buildGitLabPositionPayload,
+  matchesGitLabInlineAck,
+  resolveGitLabInlineTarget,
+  type GitLabLineRangePayload,
+} from './gitlab-inline-comments.js';
 import { ProviderError } from './provider-error.js';
 export type GitLabWrite = <T>(
   endpoint: string,
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'DELETE',
   perform: (options: BaseResourceOptions<false>) => Promise<T>,
 ) => Promise<T>;
-export async function previewMergeDiscussionAction(
+async function previewInternal(
   read: GitLabRead,
   origin: string,
   input: ProviderMergeDiscussionAction,
@@ -59,6 +63,14 @@ export async function previewMergeDiscussionAction(
       'PROVIDER_DISCUSSION_STATE',
       'System notes cannot receive discussion actions.',
     );
+  if (intent.action === 'editNote' || intent.action === 'deleteNote') {
+    const targetNote = discussion?.notes.find((note) => note.id === intent.noteId);
+    if (!targetNote || targetNote.system)
+      throw new ProviderError(
+        'PROVIDER_DISCUSSION_STATE',
+        'The selected note cannot be edited or deleted. Refresh discussions before retrying.',
+      );
+  }
   if (intent.action === 'resolve') {
     const notes = discussion!.notes.filter((note) => note.resolvable);
     if (
@@ -73,6 +85,7 @@ export async function previewMergeDiscussionAction(
       );
   }
   let inline = null;
+  let lineRange: GitLabLineRangePayload | undefined;
   let fileSnapshot = null;
   if (intent.action === 'inline') {
     const page = await loadMergeRequestFiles(read, origin, {
@@ -87,20 +100,8 @@ export async function previewMergeDiscussionAction(
       (matches[0]!.previousPath ?? matches[0]!.path) === intent.position.oldPath
         ? matches[0]
         : undefined;
-    if (!file || !file.patch || file.patchTruncated || file.collapsed || file.tooLarge)
-      throw new ProviderError(
-        'PROVIDER_COMMENT_TARGET',
-        'A complete text patch is required for this location. Refresh files before commenting.',
-      );
-    const line = [...providerPatchLines(file.patch).values()].find(
-      (line) =>
-        line.oldLine === intent.position.oldLine && line.newLine === intent.position.newLine,
-    );
-    if (!line)
-      throw new ProviderError(
-        'PROVIDER_COMMENT_TARGET',
-        'This line is not present in the current text patch. Select a line again.',
-      );
+    const resolved = resolveGitLabInlineTarget(file, intent.position);
+    lineRange = resolved.lineRange;
     // File reads guard all three SHAs; also refuse a state/metadata change during review.
     const latest = await loadMergeRequest(read, origin, {
       repository: intent.repository,
@@ -111,13 +112,28 @@ export async function previewMergeDiscussionAction(
         'STALE_PROVIDER_DISCUSSION',
         'The merge request changed while reviewing this line. Review again.',
       );
-    inline = { position: intent.position, text: line.text };
+    inline = { position: intent.position, text: resolved.text };
     fileSnapshot = file;
   }
   const revision = createHash('sha256')
     .update(JSON.stringify({ origin, intent, mergeRequest, discussion, fileSnapshot }))
     .digest('hex');
-  return providerMergeDiscussionPreviewSchema.parse({ mergeRequest, discussion, inline, revision });
+  return {
+    preview: providerMergeDiscussionPreviewSchema.parse({
+      mergeRequest,
+      discussion,
+      inline,
+      revision,
+    }),
+    lineRange,
+  };
+}
+export async function previewMergeDiscussionAction(
+  read: GitLabRead,
+  origin: string,
+  input: ProviderMergeDiscussionAction,
+) {
+  return (await previewInternal(read, origin, input)).preview;
 }
 export async function writeMergeDiscussion(
   read: GitLabRead,
@@ -126,7 +142,7 @@ export async function writeMergeDiscussion(
   input: ProviderWriteMergeDiscussion,
 ) {
   const { intent, revision } = providerWriteMergeDiscussionSchema.parse(input);
-  const current = await previewMergeDiscussionAction(read, origin, intent);
+  const { preview: current, lineRange } = await previewInternal(read, origin, intent);
   if (current.revision !== revision)
     throw new ProviderError(
       'STALE_PROVIDER_DISCUSSION',
@@ -149,6 +165,47 @@ export async function writeMergeDiscussion(
         throw new ProviderError('PROVIDER_RESPONSE', 'GitLab did not return a new reply.');
       return providerMergeDiscussionWrittenSchema.parse({ kind: 'replied', note });
     });
+  if (intent.action === 'editNote')
+    return write(
+      `${endpoint}/${intent.discussionId}/notes/${intent.noteId}`,
+      'PUT',
+      async (client) => {
+        const note = parseMergeNote(
+          await new MergeRequestDiscussions(client).editNote(
+            projectId,
+            intent.number,
+            intent.discussionId,
+            intent.noteId,
+            { body: intent.body },
+          ),
+          current.mergeRequest,
+        );
+        if (note.id !== intent.noteId || note.body !== intent.body || note.system)
+          throw new ProviderError(
+            'PROVIDER_RESPONSE',
+            'GitLab did not acknowledge the edited note.',
+          );
+        return providerMergeDiscussionWrittenSchema.parse({ kind: 'edited', note });
+      },
+    );
+  if (intent.action === 'deleteNote')
+    return write(
+      `${endpoint}/${intent.discussionId}/notes/${intent.noteId}`,
+      'DELETE',
+      async (client) => {
+        await new MergeRequestDiscussions(client).removeNote(
+          projectId,
+          intent.number,
+          intent.discussionId,
+          intent.noteId,
+        );
+        return providerMergeDiscussionWrittenSchema.parse({
+          kind: 'deleted',
+          discussionId: intent.discussionId,
+          noteId: intent.noteId,
+        });
+      },
+    );
   if (intent.action === 'resolve')
     return write(`${endpoint}/${intent.discussionId}`, 'PUT', async (client) => {
       const discussion = parseMergeDiscussion(
@@ -182,16 +239,11 @@ export async function writeMergeDiscussion(
         intent.body,
         position
           ? {
-              position: {
-                positionType: 'text',
-                baseSha: position.revision.base,
-                headSha: position.revision.head,
-                startSha: position.revision.start,
-                oldPath: position.oldPath,
-                newPath: position.newPath,
-                ...(position.oldLine === null ? {} : { oldLine: String(position.oldLine) }),
-                ...(position.newLine === null ? {} : { newLine: String(position.newLine) }),
-              },
+              position: buildGitLabPositionPayload(position, lineRange) as Parameters<
+                MergeRequestDiscussions<false>['create']
+              >[3] extends { position?: infer P }
+                ? P
+                : never,
             }
           : undefined,
       ),
@@ -202,10 +254,7 @@ export async function writeMergeDiscussion(
       discussion.notes.length !== 1 ||
       discussion.notes[0]!.system ||
       (position
-        ? JSON.stringify(discussion.notes[0]!.position) !==
-          JSON.stringify(
-            providerMergeRequestPositionSchema.parse({ kind: 'text', ...position, range: null }),
-          )
+        ? !matchesGitLabInlineAck(discussion.notes[0]!.position, position)
         : discussion.notes[0]!.position !== null)
     )
       throw new ProviderError('PROVIDER_RESPONSE', 'GitLab returned an unexpected discussion.');

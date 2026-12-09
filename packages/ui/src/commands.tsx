@@ -175,6 +175,7 @@ class CommandRegistry {
     };
   }
   buttons = new Map<CommandId, HTMLButtonElement>();
+  actions = new Map<CommandId, { handler: () => void; enabled: boolean }>();
   listeners = new Set<() => void>();
   version = 0;
   usage = new Map<CommandId, Usage>();
@@ -223,6 +224,17 @@ class CommandRegistry {
       }
     };
   }
+  registerAction(id: CommandId, handler: () => void, enabled = true) {
+    const entry = { handler, enabled };
+    this.actions.set(id, entry);
+    this.changed();
+    return () => {
+      if (this.actions.get(id) === entry) {
+        this.actions.delete(id);
+        this.changed();
+      }
+    };
+  }
   shortcut(id: CommandId) {
     return bindingFor(this.keymap.bindings, id);
   }
@@ -257,7 +269,8 @@ class CommandRegistry {
   }
   available(id: CommandId) {
     const button = this.buttons.get(id);
-    return !!button?.isConnected && !button.disabled;
+    if (button?.isConnected && !button.disabled) return true;
+    return !!this.actions.get(id)?.enabled;
   }
   score(id: CommandId) {
     const usage = this.usage.get(id);
@@ -286,10 +299,19 @@ class CommandRegistry {
   }
   execute(id: CommandId) {
     if (!this.ready || document.querySelector('dialog[open]') || !this.available(id)) return false;
-    const button = this.buttons.get(id)!;
-    button.focus();
-    button.click();
-    return true;
+    const button = this.buttons.get(id);
+    if (button?.isConnected && !button.disabled) {
+      button.focus();
+      button.click();
+      return true;
+    }
+    const action = this.actions.get(id);
+    if (action?.enabled) {
+      this.record(id);
+      action.handler();
+      return true;
+    }
+    return false;
   }
 }
 const Context = createContext<CommandRegistry | null>(null);
@@ -306,6 +328,15 @@ export function CommandProvider({ children }: { children: ReactNode }) {
     return disconnect;
   }, [registry]);
   return <Context.Provider value={registry}>{children}</Context.Provider>;
+}
+export function useCommandAction(command: CommandId, handler: () => void, enabled = true) {
+  const registry = useCommands();
+  const callback = useRef(handler);
+  callback.current = handler;
+  useLayoutEffect(
+    () => registry.registerAction(command, () => callback.current(), enabled),
+    [registry, command, enabled],
+  );
 }
 export function CommandButton({
   command,

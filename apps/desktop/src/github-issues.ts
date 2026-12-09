@@ -4,6 +4,8 @@ import type { Octokit } from '@octokit/rest';
 import {
   type ProviderWriteIssue,
   type ProviderIssueWriteResult,
+  type ProviderEditIssueComment,
+  type ProviderDeleteIssueComment,
   providerIssueDetailsSchema,
   providerIssueCommentSchema,
   providerIssueCommentsPageSchema,
@@ -269,6 +271,139 @@ export async function writeIssue(
     throw new ProviderError(
       'PROVIDER_WRITE_UNCERTAIN',
       'This issue action may have completed. Check the provider results before trying again.',
+    );
+  }
+}
+
+export async function editIssueComment(
+  client: Octokit,
+  headers: Record<string, string>,
+  host: string,
+  options: ProviderEditIssueComment,
+  signal?: AbortSignal,
+) {
+  const commentId = Number(options.commentId);
+  if (!Number.isSafeInteger(commentId) || commentId <= 0)
+    throw new ProviderError('PROVIDER_COMMENT_TARGET', 'Invalid issue comment identifier.');
+  const api = host === 'https://github.com' ? 'https://api.github.com' : `${host}/api/v3`;
+  const expectedIssueUrl =
+    `${api}/repos/${options.repository.owner}/${options.repository.name}/issues/${options.number}`.toLowerCase();
+  const existing = await client.issues.getComment({
+    owner: options.repository.owner,
+    repo: options.repository.name,
+    comment_id: commentId,
+    headers,
+  });
+  const existingParsed = commentMetadata.safeParse(existing.data);
+  if (
+    !existingParsed.success ||
+    String(existingParsed.data.id) !== options.commentId ||
+    existingParsed.data.issue_url.toLowerCase() !== expectedIssueUrl
+  )
+    throw new ProviderError(
+      'PROVIDER_COMMENT_TARGET',
+      'This comment does not belong to the selected issue. Refresh comments before retrying.',
+    );
+  if (existingParsed.data.updated_at !== options.expectedUpdatedAt)
+    throw new ProviderError(
+      'STALE_PROVIDER_ISSUE',
+      'This comment was edited elsewhere. Refresh comments and review it again before saving.',
+    );
+  signal?.throwIfAborted();
+  try {
+    const { data } = await client.issues.updateComment({
+      owner: options.repository.owner,
+      repo: options.repository.name,
+      comment_id: commentId,
+      body: options.body,
+      headers,
+    });
+    const parsed = commentMetadata.safeParse(data);
+    if (
+      !parsed.success ||
+      String(parsed.data.id) !== options.commentId ||
+      parsed.data.issue_url.toLowerCase() !== expectedIssueUrl ||
+      parsed.data.body !== options.body
+    )
+      throw invalid();
+    return providerIssueCommentSchema.parse({
+      id: String(parsed.data.id),
+      author: parsed.data.user?.login ?? null,
+      body: parsed.data.body ?? '',
+      createdAt: parsed.data.created_at,
+      updatedAt: parsed.data.updated_at,
+    });
+  } catch (error) {
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
+    if ([400, 401, 403, 404, 405, 409, 410, 422, 429].includes(status))
+      throw new ProviderError(
+        'PROVIDER_ISSUE_REJECTED',
+        'GitHub rejected editing this comment. Check your permissions and refresh comments before retrying.',
+      );
+    throw new ProviderError(
+      'PROVIDER_WRITE_UNCERTAIN',
+      'GitHub may have saved this comment edit. Refresh comments before trying again.',
+    );
+  }
+}
+
+export async function deleteIssueComment(
+  client: Octokit,
+  headers: Record<string, string>,
+  host: string,
+  options: ProviderDeleteIssueComment,
+  signal?: AbortSignal,
+) {
+  const commentId = Number(options.commentId);
+  if (!Number.isSafeInteger(commentId) || commentId <= 0)
+    throw new ProviderError('PROVIDER_COMMENT_TARGET', 'Invalid issue comment identifier.');
+  const api = host === 'https://github.com' ? 'https://api.github.com' : `${host}/api/v3`;
+  const expectedIssueUrl =
+    `${api}/repos/${options.repository.owner}/${options.repository.name}/issues/${options.number}`.toLowerCase();
+  const existing = await client.issues.getComment({
+    owner: options.repository.owner,
+    repo: options.repository.name,
+    comment_id: commentId,
+    headers,
+  });
+  const existingParsed = commentMetadata.safeParse(existing.data);
+  if (
+    !existingParsed.success ||
+    String(existingParsed.data.id) !== options.commentId ||
+    existingParsed.data.issue_url.toLowerCase() !== expectedIssueUrl
+  )
+    throw new ProviderError(
+      'PROVIDER_COMMENT_TARGET',
+      'This comment does not belong to the selected issue. Refresh comments before retrying.',
+    );
+  if (existingParsed.data.updated_at !== options.expectedUpdatedAt)
+    throw new ProviderError(
+      'STALE_PROVIDER_ISSUE',
+      'This comment changed since you last viewed it. Refresh comments before deleting.',
+    );
+  signal?.throwIfAborted();
+  try {
+    const { status } = await client.issues.deleteComment({
+      owner: options.repository.owner,
+      repo: options.repository.name,
+      comment_id: commentId,
+      headers,
+    });
+    if (status !== 204 && status !== 200)
+      throw new Error('Unexpected delete comment acknowledgment');
+    return options.commentId;
+  } catch (error) {
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
+    if ([400, 401, 403, 404, 405, 409, 410, 422, 429].includes(status))
+      throw new ProviderError(
+        'PROVIDER_ISSUE_REJECTED',
+        'GitHub rejected deleting this comment. Check your permissions and refresh comments before retrying.',
+      );
+    throw new ProviderError(
+      'PROVIDER_WRITE_UNCERTAIN',
+      'GitHub may have deleted this comment. Refresh comments before trying again.',
     );
   }
 }

@@ -1,5 +1,7 @@
 import { contextMenuRequests, contextMenuResults } from './context-menu.js';
 export * from './context-menu.js';
+import { sshKeyRequests, sshKeyResults } from './ssh-keys.js';
+export * from './ssh-keys.js';
 import { mergeDraftRequests, mergeDraftResults } from './merge-drafts.js';
 export * from './merge-drafts.js';
 import { pullDraftRequests, pullDraftResults } from './pull-drafts.js';
@@ -102,6 +104,24 @@ import {
   providerIssueActionPreviewSchema,
   providerIssueListOptionsSchema,
   providerIssueOptionsSchema,
+  providerIssueCommentSchema,
+  providerEditIssueCommentSchema,
+  providerDeleteIssueCommentSchema,
+  providerEditPullCommentSchema,
+  providerDeletePullCommentSchema,
+  providerPullThreadsOptionsSchema,
+  providerPullThreadsPageSchema,
+  providerPullThreadSchema,
+  providerResolvePullThreadSchema,
+  providerPullMergeQueueOptionsSchema,
+  providerPullMergeQueueStateSchema,
+  providerEnqueuePullRequestSchema,
+  providerMergeQueueEntrySchema,
+  providerNamespacePageSchema,
+  providerForkRepositorySchema,
+  providerMergeRequestVersionsSchema,
+  providerMergeRequestVersionFilesOptionsSchema,
+  providerMergeRequestVersionFilesSchema,
   providerIssueCommentsOptionsSchema,
   providerIssuePageSchema,
   providerIssueDetailsSchema,
@@ -165,7 +185,11 @@ import {
   deviceChallengeSchema,
 } from './providers.js';
 export * from './providers.js';
-export { providerPatchLines } from './provider-patch.js';
+export {
+  providerPatchLines,
+  formatGitLabSuggestion,
+  type ProviderPatchLine,
+} from './provider-patch.js';
 
 export const oidSchema = z.string().regex(objectIdPattern);
 export const headSchema = z.discriminatedUnion('kind', [
@@ -1619,6 +1643,119 @@ export const requestSchema = z.discriminatedUnion('method', [
   z
     .object({
       id: requestId,
+      method: z.literal('providerEditPullComment'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerEditPullCommentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerDeletePullComment'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerDeletePullCommentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerPullThreads'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerPullThreadsOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerResolvePullThread'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerResolvePullThreadSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerPullMergeQueue'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerPullMergeQueueOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerEnqueuePullRequest'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerEnqueuePullRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerEditIssueComment'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerEditIssueCommentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerDeleteIssueComment'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerDeleteIssueCommentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerIssueTemplates'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerPullTemplatesOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerIssueTemplate'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerMergeTemplateOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerMergeRequestVersions'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerPullOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerMergeRequestVersionFiles'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerMergeRequestVersionFilesOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerNamespaces'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      page: providerRepositoryPageNumberSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerForkRepository'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerForkRepositorySchema,
+    })
+    .strict(),
+  ...sshKeyRequests,
+  z
+    .object({
+      id: requestId,
       method: z.literal('providerPullChecks'),
       accountId: z.string().regex(/^[0-9a-f]{64}$/),
       options: providerPullChecksOptionsSchema,
@@ -2250,6 +2387,59 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('providerCommentCreated'), comment: providerPullCommentSchema })
     .strict(),
+  z
+    .object({ kind: z.literal('providerPullCommentEdited'), comment: providerPullCommentSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerPullCommentDeleted'),
+      commentId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerPullThreads'), page: providerPullThreadsPageSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerPullThreadResolved'), thread: providerPullThreadSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerPullMergeQueue'), queue: providerPullMergeQueueStateSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerPullEnqueued'), entry: providerMergeQueueEntrySchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerIssueCommentEdited'), comment: providerIssueCommentSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerIssueCommentDeleted'),
+      commentId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerIssueTemplates'), templates: providerMergeTemplatesSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('providerIssueTemplate'), template: providerPullTemplateSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerMergeRequestVersions'),
+      versions: providerMergeRequestVersionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerMergeRequestVersionFiles'),
+      diff: providerMergeRequestVersionFilesSchema,
+    })
+    .strict(),
+  z.object({ kind: z.literal('providerNamespaces'), page: providerNamespacePageSchema }).strict(),
+  z
+    .object({ kind: z.literal('providerRepositoryForked'), repository: providerRepositorySchema })
+    .strict(),
+  ...sshKeyResults,
   z.object({ kind: z.literal('providerPullChecks'), page: providerPullChecksPageSchema }).strict(),
   z
     .object({ kind: z.literal('providerIssueWritten'), result: providerIssueWriteResultSchema })

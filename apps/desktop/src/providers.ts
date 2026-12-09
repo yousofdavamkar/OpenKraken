@@ -72,6 +72,29 @@ import {
   providerPullChecksOptionsSchema,
   providerPollingPolicySchema,
   type ProviderPullChecksOptions,
+  providerEditPullCommentSchema,
+  providerDeletePullCommentSchema,
+  type ProviderEditPullComment,
+  type ProviderDeletePullComment,
+  providerPullThreadsOptionsSchema,
+  providerResolvePullThreadSchema,
+  type ProviderPullThreadsOptions,
+  type ProviderResolvePullThread,
+  providerPullMergeQueueOptionsSchema,
+  providerEnqueuePullRequestSchema,
+  type ProviderPullMergeQueueOptions,
+  type ProviderEnqueuePullRequest,
+  providerEditIssueCommentSchema,
+  providerDeleteIssueCommentSchema,
+  type ProviderEditIssueComment,
+  type ProviderDeleteIssueComment,
+  providerForkRepositorySchema,
+  type ProviderForkRepository,
+  providerMergeRequestVersionFilesOptionsSchema,
+  type ProviderMergeRequestVersionFilesOptions,
+  sshUploadedKeySchema,
+  sshKeyTitleSchema,
+  sshKeyFingerprintSchema,
   providerIssueOptionsSchema,
   providerIssueCommentsOptionsSchema,
   type ProviderIssueOptions,
@@ -462,7 +485,17 @@ export class ProviderService {
   inspectRepository(id: string, input: PersonalRepositoryTarget, signal?: AbortSignal) {
     return this.run(async () => {
       const target = personalRepositoryTargetSchema.parse(input);
-      const { account, token } = await this.personalAccount(id, target.owner, signal);
+      const isPersonal = !target.namespaceKind || target.namespaceKind === 'personal';
+      const { account, token } = isPersonal
+        ? await this.personalAccount(id, target.owner, signal)
+        : await this.authorize(id, signal);
+      if (target.namespaceKind === 'organization' && account.provider !== 'github')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Organization repositories require a GitHub account.',
+        );
+      if (target.namespaceKind === 'group' && account.provider !== 'gitlab')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Group projects require a GitLab account.');
       return this.repositoryDriver(account).inspectRepository(
         account.origin,
         token,
@@ -475,7 +508,17 @@ export class ProviderService {
   createRepository(id: string, input: ProviderCreateRepository, signal?: AbortSignal) {
     return this.run(async () => {
       const options = providerCreateRepositorySchema.parse(input);
-      const { account, token } = await this.personalAccount(id, options.owner, signal);
+      const isPersonal = !options.namespaceKind || options.namespaceKind === 'personal';
+      const { account, token } = isPersonal
+        ? await this.personalAccount(id, options.owner, signal)
+        : await this.authorize(id, signal);
+      if (options.namespaceKind === 'organization' && account.provider !== 'github')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Organization repositories require a GitHub account.',
+        );
+      if (options.namespaceKind === 'group' && account.provider !== 'gitlab')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Group projects require a GitLab account.');
       return this.repositoryDriver(account).createRepository(
         account.origin,
         token,
@@ -483,6 +526,58 @@ export class ProviderService {
         options,
         signal,
       );
+    });
+  }
+  namespaces(id: string, page: number, signal?: AbortSignal) {
+    return this.run(async () => {
+      providerRepositoryPageNumberSchema.parse(page);
+      const { account, token } = await this.authorize(id, signal);
+      return this.repositoryDriver(account).namespaces(account.origin, token, page, signal);
+    });
+  }
+  forkRepository(id: string, input: ProviderForkRepository, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerForkRepositorySchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.repositoryDriver(account).forkRepository(
+        account.origin,
+        token,
+        account.login,
+        options,
+        signal,
+      );
+    });
+  }
+  uploadSshKey(
+    id: string,
+    titleInput: string,
+    publicKey: string,
+    fingerprintInput: string,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const title = sshKeyTitleSchema.parse(titleInput);
+      const fingerprint = sshKeyFingerprintSchema.parse(fingerprintInput);
+      const { account, token } = await this.authorize(id, signal);
+      const uploaded =
+        account.provider === 'bitbucket'
+          ? await this.bitbucket.uploadSshKey(
+              account.origin,
+              token,
+              account.providerUserId,
+              title,
+              publicKey,
+              signal,
+            )
+          : account.provider === 'gitlab'
+            ? await this.gitlab.uploadSshKey(account.origin, token, title, publicKey, signal)
+            : await this.github.uploadSshKey(account.origin, token, title, publicKey, signal);
+      return sshUploadedKeySchema.parse({
+        id: uploaded.id,
+        title: uploaded.title,
+        fingerprint,
+        provider: account.provider,
+      });
     });
   }
   repositories(id: string, page: number, signal?: AbortSignal) {
@@ -638,6 +733,34 @@ export class ProviderService {
           'Choose a GitLab account to read merge requests.',
         );
       return this.gitlab.mergeRequestFiles(account.origin, token, options, signal);
+    });
+  }
+  mergeRequestVersions(id: string, input: ProviderPullOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerPullOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'gitlab')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Choose a GitLab account to read merge-request diff versions.',
+        );
+      return this.gitlab.mergeRequestVersions(account.origin, token, options, signal);
+    });
+  }
+  mergeRequestVersionFiles(
+    id: string,
+    input: ProviderMergeRequestVersionFilesOptions,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerMergeRequestVersionFilesOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'gitlab')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Choose a GitLab account to read merge-request diff versions.',
+        );
+      return this.gitlab.mergeRequestVersionFiles(account.origin, token, options, signal);
     });
   }
   mergeRequestDiscussions(
@@ -929,6 +1052,54 @@ export class ProviderService {
       return this.repositoryDriver(account).issueComments(account.origin, token, options, signal);
     });
   }
+  issueTemplates(id: string, input: ProviderPullTemplatesOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerPullTemplatesOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'gitlab')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Choose a GitLab account to read issue templates.',
+        );
+      return this.gitlab.issueTemplates(account.origin, token, options, signal);
+    });
+  }
+  issueTemplate(id: string, input: ProviderMergeTemplateOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerMergeTemplateOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'gitlab')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Choose a GitLab account to read issue templates.',
+        );
+      return this.gitlab.issueTemplate(account.origin, token, options, signal);
+    });
+  }
+  editIssueComment(id: string, input: ProviderEditIssueComment, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerEditIssueCommentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.repositoryDriver(account).editIssueComment(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
+  deleteIssueComment(id: string, input: ProviderDeleteIssueComment, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerDeleteIssueCommentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.repositoryDriver(account).deleteIssueComment(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
   writeIssue(id: string, input: ProviderWriteIssue, signal?: AbortSignal) {
     return this.run(async () => {
       const options = providerWriteIssueSchema.parse(input);
@@ -967,6 +1138,73 @@ export class ProviderService {
       const options = providerCreateCommentSchema.parse(input);
       const { account, token } = await this.authorize(id, signal);
       return this.collaborationDriver(account).createComment(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
+  editPullComment(id: string, input: ProviderEditPullComment, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerEditPullCommentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.collaborationDriver(account).editPullComment(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
+  deletePullComment(id: string, input: ProviderDeletePullComment, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerDeletePullCommentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.collaborationDriver(account).deletePullComment(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
+  pullThreads(id: string, input: ProviderPullThreadsOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerPullThreadsOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.collaborationDriver(account).pullThreads(account.origin, token, options, signal);
+    });
+  }
+  resolvePullThread(id: string, input: ProviderResolvePullThread, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerResolvePullThreadSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.collaborationDriver(account).resolvePullThread(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
+  pullMergeQueue(id: string, input: ProviderPullMergeQueueOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerPullMergeQueueOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.collaborationDriver(account).pullMergeQueue(
+        account.origin,
+        token,
+        options,
+        signal,
+      );
+    });
+  }
+  enqueuePullRequest(id: string, input: ProviderEnqueuePullRequest, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerEnqueuePullRequestSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      return this.collaborationDriver(account).enqueuePullRequest(
         account.origin,
         token,
         options,

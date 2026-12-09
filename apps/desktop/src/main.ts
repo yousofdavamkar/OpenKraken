@@ -80,6 +80,7 @@ import { SnapshotTransfer } from './snapshot-transfer.js';
 import { fetchAvatar } from './avatar-provider.js';
 import { isTrustedDocument, windowPreferences } from './security.js';
 import { ProviderService } from './providers.js';
+import { SshKeyService } from './ssh-keys.js';
 import { GitHubProvider, ProviderError } from './github-provider.js';
 import { GitLabOAuth } from './gitlab-oauth.js';
 import { GitLabProvider } from './gitlab-provider.js';
@@ -178,6 +179,10 @@ function activateAppearance(state: AppearancePreferences) {
 let commandMenu: CommandMenu | undefined;
 let contextMenu: ContextMenuController | undefined;
 let providers: ProviderService | undefined;
+let sshKeys: SshKeyService | undefined;
+function getSshKeys() {
+  return (sshKeys ??= new SshKeyService(join(app.getPath('home'), '.ssh')));
+}
 const providerRequests = new Map<string, AbortController>();
 const pending = new Map<
   string,
@@ -1146,6 +1151,23 @@ export function startDesktop(
           request.method === 'providerPullTemplate' ||
           request.method === 'providerPullComments' ||
           request.method === 'providerCreateComment' ||
+          request.method === 'providerEditPullComment' ||
+          request.method === 'providerDeletePullComment' ||
+          request.method === 'providerPullThreads' ||
+          request.method === 'providerResolvePullThread' ||
+          request.method === 'providerPullMergeQueue' ||
+          request.method === 'providerEnqueuePullRequest' ||
+          request.method === 'providerEditIssueComment' ||
+          request.method === 'providerDeleteIssueComment' ||
+          request.method === 'providerIssueTemplates' ||
+          request.method === 'providerIssueTemplate' ||
+          request.method === 'providerMergeRequestVersions' ||
+          request.method === 'providerMergeRequestVersionFiles' ||
+          request.method === 'providerNamespaces' ||
+          request.method === 'providerForkRepository' ||
+          request.method === 'sshKeysList' ||
+          request.method === 'sshKeyGenerate' ||
+          request.method === 'sshKeyUpload' ||
           request.method === 'providerPullChecks' ||
           request.method === 'providerWriteIssue' ||
           request.method === 'providerGitLabIssueActionPreview' ||
@@ -1335,6 +1357,163 @@ export function startDesktop(
                 controller.signal,
               ),
             });
+          if (request.method === 'providerEditPullComment')
+            return resultSchema.parse({
+              kind: 'providerPullCommentEdited',
+              comment: await providers.editPullComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerDeletePullComment')
+            return resultSchema.parse({
+              kind: 'providerPullCommentDeleted',
+              commentId: await providers.deletePullComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerPullThreads')
+            return resultSchema.parse({
+              kind: 'providerPullThreads',
+              page: await providers.pullThreads(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerResolvePullThread')
+            return resultSchema.parse({
+              kind: 'providerPullThreadResolved',
+              thread: await providers.resolvePullThread(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerPullMergeQueue')
+            return resultSchema.parse({
+              kind: 'providerPullMergeQueue',
+              queue: await providers.pullMergeQueue(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerEnqueuePullRequest')
+            return resultSchema.parse({
+              kind: 'providerPullEnqueued',
+              entry: await providers.enqueuePullRequest(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerEditIssueComment')
+            return resultSchema.parse({
+              kind: 'providerIssueCommentEdited',
+              comment: await providers.editIssueComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerDeleteIssueComment')
+            return resultSchema.parse({
+              kind: 'providerIssueCommentDeleted',
+              commentId: await providers.deleteIssueComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerIssueTemplates')
+            return resultSchema.parse({
+              kind: 'providerIssueTemplates',
+              templates: await providers.issueTemplates(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerIssueTemplate')
+            return resultSchema.parse({
+              kind: 'providerIssueTemplate',
+              template: await providers.issueTemplate(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerMergeRequestVersions')
+            return resultSchema.parse({
+              kind: 'providerMergeRequestVersions',
+              versions: await providers.mergeRequestVersions(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerMergeRequestVersionFiles')
+            return resultSchema.parse({
+              kind: 'providerMergeRequestVersionFiles',
+              diff: await providers.mergeRequestVersionFiles(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerNamespaces')
+            return resultSchema.parse({
+              kind: 'providerNamespaces',
+              page: await providers.namespaces(request.accountId, request.page, controller.signal),
+            });
+          if (request.method === 'providerForkRepository')
+            return resultSchema.parse({
+              kind: 'providerRepositoryForked',
+              repository: await providers.forkRepository(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'sshKeysList')
+            return resultSchema.parse({
+              kind: 'sshKeys',
+              list: await getSshKeys().list(),
+            });
+          if (request.method === 'sshKeyGenerate') {
+            const key = await getSshKeys().generate(
+              request.options,
+              async (defaultPath) => {
+                if (!window || window.isDestroyed()) return undefined;
+                const picked = await dialog.showSaveDialog(window, {
+                  title: 'Choose destination for new Ed25519 SSH key',
+                  defaultPath,
+                  properties: ['createDirectory'],
+                });
+                return picked.canceled ? undefined : picked.filePath;
+              },
+              controller.signal,
+            );
+            return resultSchema.parse({ kind: 'sshKeyGenerated', key });
+          }
+          if (request.method === 'sshKeyUpload') {
+            const validated = await getSshKeys().readValidatedPublicKey(
+              request.options.keyId,
+              request.options.fingerprint,
+            );
+            const uploaded = await providers.uploadSshKey(
+              request.options.accountId,
+              request.options.title,
+              validated.publicKey,
+              validated.fingerprint,
+              controller.signal,
+            );
+            return resultSchema.parse({ kind: 'sshKeyUploaded', uploaded });
+          }
           if (request.method === 'providerPullChecks')
             return resultSchema.parse({
               kind: 'providerPullChecks',
@@ -1848,6 +2027,23 @@ export function startDesktop(
           request.method === 'providerPullTemplate' ||
           request.method === 'providerPullComments' ||
           request.method === 'providerCreateComment' ||
+          request.method === 'providerEditPullComment' ||
+          request.method === 'providerDeletePullComment' ||
+          request.method === 'providerPullThreads' ||
+          request.method === 'providerResolvePullThread' ||
+          request.method === 'providerPullMergeQueue' ||
+          request.method === 'providerEnqueuePullRequest' ||
+          request.method === 'providerEditIssueComment' ||
+          request.method === 'providerDeleteIssueComment' ||
+          request.method === 'providerIssueTemplates' ||
+          request.method === 'providerIssueTemplate' ||
+          request.method === 'providerMergeRequestVersions' ||
+          request.method === 'providerMergeRequestVersionFiles' ||
+          request.method === 'providerNamespaces' ||
+          request.method === 'providerForkRepository' ||
+          request.method === 'sshKeysList' ||
+          request.method === 'sshKeyGenerate' ||
+          request.method === 'sshKeyUpload' ||
           request.method === 'providerPullChecks' ||
           request.method === 'providerWriteIssue' ||
           request.method === 'providerGitLabIssueActionPreview' ||

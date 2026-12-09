@@ -1,18 +1,24 @@
+export type ProviderPatchLine = {
+  oldLine: number | null;
+  newLine: number | null;
+  text: string;
+  hunkIndex: number;
+  oldCursor: number;
+  newCursor: number;
+};
+
 /** Complete unified hunks only; row numbers refer to the displayed patch, not the file. */
 export function providerPatchLines(text: string) {
-  const anchors = new Map<
-    number,
-    { oldLine: number | null; newLine: number | null; text: string }
-  >();
+  const anchors = new Map<number, ProviderPatchLine>();
   let oldLine = 0,
     newLine = 0,
     oldRemaining = 0,
-    newRemaining = 0;
+    newRemaining = 0,
+    hunkIndex = -1;
   let seen = false,
     mayMark = false;
   const rows = text.split('\n');
-  const invalid = () =>
-    new Map<number, { oldLine: number | null; newLine: number | null; text: string }>();
+  const invalid = () => new Map<number, ProviderPatchLine>();
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]!;
     const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*$/.exec(row);
@@ -44,6 +50,7 @@ export function providerPatchLines(text: string) {
       newLine = newStart + (newCount === 0 ? 1 : 0);
       oldRemaining = oldCount;
       newRemaining = newCount;
+      hunkIndex++;
       seen = true;
       mayMark = false;
       continue;
@@ -55,17 +62,56 @@ export function providerPatchLines(text: string) {
     }
     if (!seen) return invalid();
     if (row.startsWith('-') && oldRemaining > 0) {
-      anchors.set(index + 1, { oldLine: oldLine++, newLine: null, text: row });
+      const currentOld = oldLine++;
+      anchors.set(index + 1, {
+        oldLine: currentOld,
+        newLine: null,
+        text: row,
+        hunkIndex,
+        oldCursor: currentOld,
+        newCursor: newLine,
+      });
       oldRemaining--;
     } else if (row.startsWith('+') && newRemaining > 0) {
-      anchors.set(index + 1, { oldLine: null, newLine: newLine++, text: row });
+      const currentNew = newLine++;
+      anchors.set(index + 1, {
+        oldLine: null,
+        newLine: currentNew,
+        text: row,
+        hunkIndex,
+        oldCursor: oldLine,
+        newCursor: currentNew,
+      });
       newRemaining--;
     } else if (row.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
-      anchors.set(index + 1, { oldLine: oldLine++, newLine: newLine++, text: row });
+      const currentOld = oldLine++;
+      const currentNew = newLine++;
+      anchors.set(index + 1, {
+        oldLine: currentOld,
+        newLine: currentNew,
+        text: row,
+        hunkIndex,
+        oldCursor: currentOld,
+        newCursor: currentNew,
+      });
       oldRemaining--;
       newRemaining--;
     } else return invalid();
     mayMark = true;
   }
   return oldRemaining || newRemaining ? invalid() : anchors;
+}
+
+/** Build a literal GitLab suggestion fenced block, widening the fence if content has backticks. */
+export function formatGitLabSuggestion(lines: string[], linesAbove = 0, linesBelow = 0) {
+  const safeAbove = Math.max(0, Math.floor(linesAbove));
+  const safeBelow = Math.max(0, Math.floor(linesBelow));
+  const cleaned = lines.map((line) => line.replace(/^[ +]/, '').replace(/\r$/, ''));
+  const content = cleaned.join('\n');
+  let longest = 2;
+  for (const match of content.matchAll(/`+/g)) {
+    if (match[0].length > longest) longest = match[0].length;
+  }
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}suggestion:-${safeAbove}+${safeBelow}\n${content}\n${fence}`;
 }

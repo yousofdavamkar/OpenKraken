@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   providerRepositoryNameSchema,
   type ProviderAccount,
+  type ProviderNamespaceEntry,
   type ProviderRepository,
 } from '@openkraken/ipc-contract';
 
@@ -12,11 +13,17 @@ export function CreateRemoteRepository({
   account: ProviderAccount;
   disabled: boolean;
 }) {
+  const isGitLab = account.provider === 'gitlab';
+  const namespaceNoun = isGitLab ? 'groups' : 'organizations';
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [isPrivate, setPrivate] = useState(true);
   const [readme, setReadme] = useState(false);
-  const [pendingAction, setPendingAction] = useState<'create' | 'inspect'>();
+  const [namespaces, setNamespaces] = useState<ProviderNamespaceEntry[]>([]);
+  const [namespacesLoaded, setNamespacesLoaded] = useState(false);
+  const [namespacesNextPage, setNamespacesNextPage] = useState<number | null>(null);
+  const [selectedNamespaceKey, setSelectedNamespaceKey] = useState('');
+  const [pendingAction, setPendingAction] = useState<'create' | 'inspect' | 'namespaces'>();
   const pending = pendingAction !== undefined;
   const [receipt, setReceipt] = useState<{ repository: ProviderRepository; inspected: boolean }>();
   const [uncertain, setUncertain] = useState(false);
@@ -30,7 +37,49 @@ export function CreateRemoteRepository({
     },
     [],
   );
+  const selectedNamespace = namespaces.find(
+    (entry) => `${entry.id}:${entry.path}` === selectedNamespaceKey,
+  );
+  const targetOwner = selectedNamespace?.path ?? account.login;
   const validName = providerRepositoryNameSchema.safeParse(name).success;
+
+  async function loadNamespaces(page = 1) {
+    if (active.current || disabled || uncertain) return;
+    const id = crypto.randomUUID();
+    active.current = id;
+    setPendingAction('namespaces');
+    setError('');
+    try {
+      const result = await window.openkraken.request({
+        id,
+        method: 'providerNamespaces',
+        accountId: account.id,
+        page,
+      });
+      if (active.current !== id) return;
+      if (result.kind === 'providerNamespaces') {
+        setNamespaces((current) => {
+          const map = new Map(
+            (page === 1 ? [] : current).map((entry) => [`${entry.id}:${entry.path}`, entry]),
+          );
+          for (const entry of result.page.namespaces) map.set(`${entry.id}:${entry.path}`, entry);
+          return [...map.values()];
+        });
+        setNamespacesNextPage(result.page.nextPage);
+        setNamespacesLoaded(true);
+      } else if (result.kind === 'error') {
+        setError(result.message);
+      }
+    } catch {
+      if (active.current === id) setError(`Writable ${namespaceNoun} could not be loaded.`);
+    } finally {
+      if (active.current === id) {
+        active.current = undefined;
+        setPendingAction(undefined);
+      }
+    }
+  }
+
   async function submit(action: 'create' | 'inspect') {
     const inspect = action === 'inspect';
     if (active.current || !validName || disabled || (uncertain && !inspect)) return;
@@ -38,6 +87,12 @@ export function CreateRemoteRepository({
     active.current = id;
     setPendingAction(action);
     setError('');
+    const namespaceMeta = selectedNamespace
+      ? {
+          namespaceKind: selectedNamespace.kind,
+          ...(selectedNamespace.kind === 'group' ? { namespaceId: selectedNamespace.id } : {}),
+        }
+      : {};
     try {
       const result = await window.openkraken.request(
         inspect
@@ -45,18 +100,23 @@ export function CreateRemoteRepository({
               id,
               method: 'providerInspectRepository',
               accountId: account.id,
-              target: { owner: account.login, name },
+              target: {
+                owner: targetOwner,
+                name,
+                ...(selectedNamespace ? { namespaceKind: selectedNamespace.kind } : {}),
+              },
             }
           : {
               id,
               method: 'providerCreateRepository',
               accountId: account.id,
               options: {
-                owner: account.login,
+                owner: targetOwner,
                 name,
                 description,
                 visibility: isPrivate ? 'private' : 'public',
                 readme,
+                ...namespaceMeta,
               },
             },
       );
@@ -113,7 +173,13 @@ export function CreateRemoteRepository({
         </section>
       ) : (
         <form
-          aria-label="Create personal repository"
+          aria-label={
+            selectedNamespace
+              ? isGitLab
+                ? 'Create group repository'
+                : 'Create organization repository'
+              : 'Create personal repository'
+          }
           onSubmit={(event) => {
             event.preventDefault();
             void submit(uncertain ? 'inspect' : 'create');
@@ -121,8 +187,35 @@ export function CreateRemoteRepository({
         >
           <fieldset disabled={disabled || pending || uncertain}>
             <legend>
-              {account.origin}/{account.login}
+              {account.origin}/{targetOwner}
             </legend>
+            <div>
+              <button type="button" onClick={() => void loadNamespaces(1)}>
+                {namespacesLoaded ? `Refresh ${namespaceNoun}` : `Load ${namespaceNoun}`}
+              </button>
+              {namespacesNextPage !== null && (
+                <button type="button" onClick={() => void loadNamespaces(namespacesNextPage)}>
+                  Load more {namespaceNoun}
+                </button>
+              )}
+              {namespacesLoaded && (
+                <label>
+                  Owner namespace
+                  <select
+                    aria-label="Owner namespace"
+                    value={selectedNamespaceKey}
+                    onChange={(event) => setSelectedNamespaceKey(event.target.value)}
+                  >
+                    <option value="">Personal ({account.login})</option>
+                    {namespaces.map((entry) => (
+                      <option key={`${entry.id}:${entry.path}`} value={`${entry.id}:${entry.path}`}>
+                        {entry.path} ({entry.kind === 'group' ? 'Group' : 'Organization'})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
             <label>
               Repository name
               <input
@@ -178,7 +271,7 @@ export function CreateRemoteRepository({
           {uncertain && (
             <>
               <button type="submit" disabled={pending || disabled}>
-                Check {account.login}/{name}
+                Check {targetOwner}/{name}
               </button>
               <button
                 type="button"
@@ -194,7 +287,11 @@ export function CreateRemoteRepository({
           )}
           {pending && (
             <p role="status">
-              {pendingAction === 'inspect' ? 'Checking repository…' : 'Creating repository…'}
+              {pendingAction === 'inspect'
+                ? 'Checking repository…'
+                : pendingAction === 'namespaces'
+                  ? `Loading ${namespaceNoun}…`
+                  : 'Creating repository…'}
             </p>
           )}
           {error && <p role="alert">{error}</p>}

@@ -16,6 +16,13 @@ const methods = {
   rebase_merge: 'Merge commit with semi-linear history',
   ff: 'Fast-forward merge',
 };
+const activePipelineStatuses = new Set([
+  'created',
+  'waiting_for_resource',
+  'preparing',
+  'pending',
+  'running',
+]);
 function MergeState({ snapshot }: { snapshot: ProviderMergeRequestMergeState }) {
   return (
     <>
@@ -62,6 +69,7 @@ function MergeState({ snapshot }: { snapshot: ProviderMergeRequestMergeState }) 
       {snapshot.mergeAfter && (
         <p>Earliest merge: {new Date(snapshot.mergeAfter).toLocaleString()}</p>
       )}
+      {snapshot.policy.mergeTrainsEnabled && <p>Merge trains are enabled for this project.</p>}
       {snapshot.policy.archived && <p>This repository is archived.</p>}
       {snapshot.mergeRequest.draft && <p>This merge request is a draft.</p>}
       {snapshot.autoMerge && <p>An automatic merge is already scheduled. Manage it on GitLab.</p>}
@@ -100,11 +108,31 @@ export function GitLabMergeDialog({
     },
   );
   const { fields, dirty } = recovery;
-  const { selectedSquash, removeSource, defaults, mergeMessage, squashMessage, uncertain } = fields;
+  const {
+    selectedSquash,
+    removeSource,
+    defaults,
+    mergeMessage,
+    squashMessage,
+    uncertain,
+    strategy: draftStrategy,
+  } = fields;
+  const strategy = draftStrategy ?? 'direct';
+  const autoMerge = strategy !== 'direct';
+  const mergeTrain = strategy === 'merge_train';
   const cancelled = useRef(false);
   const squash =
     snapshot?.policy.squash === 'always' ||
     (snapshot?.policy.squash !== 'never' && (selectedSquash ?? snapshot?.squash ?? false));
+  const pipelineActive =
+    !!snapshot &&
+    ((snapshot.pipeline !== null &&
+      snapshot.pipeline.sha === snapshot.head &&
+      activePipelineStatuses.has(snapshot.pipeline.status)) ||
+      snapshot.mergeRequest.mergeStatus === 'ci_still_running');
+  const mergeTrainsEnabled = snapshot?.policy.mergeTrainsEnabled === true;
+  const autoMergeEligible =
+    !!snapshot && !snapshot.autoMerge && (pipelineActive || mergeTrainsEnabled);
   const [discard, setDiscard] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -162,6 +190,7 @@ export function GitLabMergeDialog({
     head: snapshot?.head,
     squash,
     removeSourceBranch: removeSource,
+    ...(strategy !== 'direct' ? { strategy } : {}),
     ...(!defaults && snapshot?.policy.method !== 'ff' ? { mergeMessage } : {}),
     ...(!defaults && squash ? { squashMessage } : {}),
   });
@@ -325,6 +354,37 @@ export function GitLabMergeDialog({
           />
           Use GitLab commit messages
         </label>
+        {autoMergeEligible && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={autoMerge}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  recovery.edit({
+                    strategy: checked ? (mergeTrain ? 'merge_train' : 'auto_merge') : 'direct',
+                  });
+                }}
+              />
+              Set auto-merge (merge when pipeline succeeds)
+            </label>
+            {mergeTrainsEnabled && autoMerge && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mergeTrain}
+                  onChange={(event) => {
+                    recovery.edit({
+                      strategy: event.target.checked ? 'merge_train' : 'auto_merge',
+                    });
+                  }}
+                />
+                Add to merge train
+              </label>
+            )}
+          </>
+        )}
         {!defaults && snapshot?.policy.method !== 'ff' && (
           <label>
             Merge commit message
@@ -354,11 +414,22 @@ export function GitLabMergeDialog({
       </fieldset>
       {prepared && preview && !result && !uncertain && (
         <section aria-label="Confirm GitLab merge">
-          <h3>Confirm direct merge</h3>
+          <h3>
+            {prepared.strategy === 'merge_train'
+              ? 'Confirm adding to merge train'
+              : prepared.strategy === 'auto_merge'
+                ? 'Confirm auto-merge'
+                : 'Confirm direct merge'}
+          </h3>
           <MergeState snapshot={preview.snapshot} />
           <p>
             Squash commits: {prepared.squash ? 'Yes' : 'No'} · Request source branch removal:{' '}
             {prepared.removeSourceBranch ? 'Yes' : 'No'}
+            {prepared.strategy === 'merge_train'
+              ? ' · Mode: Add to merge train'
+              : prepared.strategy === 'auto_merge'
+                ? ' · Mode: Auto-merge when pipeline succeeds'
+                : ''}
           </p>
           {prepared.mergeMessage !== undefined && (
             <>
@@ -390,7 +461,13 @@ export function GitLabMergeDialog({
       {error && <p role="alert">{error}</p>}
       {result && (
         <>
-          <p role="status">Merged !{result.mergeRequest.number}.</p>
+          <p role="status">
+            {result.mergeTrainAdded
+              ? `Added !${result.mergeRequest.number} to the merge train.`
+              : result.autoMergeScheduled
+                ? `Scheduled auto-merge for !${result.mergeRequest.number}.`
+                : `Merged !${result.mergeRequest.number}.`}
+          </p>
           {result.mergeCommit && (
             <p>
               Merge commit: <code>{result.mergeCommit}</code>
