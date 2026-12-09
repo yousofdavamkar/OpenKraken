@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ConflictDraft, ConflictPreview, ResolveConflict } from '@openkraken/ipc-contract';
 import { useRepository } from './store.js';
 import { WorkingFileDraftSession } from './working-file-draft.js';
+import { AiActionDialog, isAiReady, useAiAssistant } from './ai-assistant.js';
 import MergeWorker from './merge-worker?worker';
 import {
   renderMerge,
@@ -38,6 +39,9 @@ export function ConflictEditor({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [parts, setParts] = useState<MergePart[]>();
   const [mergeError, setMergeError] = useState('');
+  const [aiResolveOpen, setAiResolveOpen] = useState(false);
+  const aiState = useAiAssistant((store) => store.state);
+  const aiReady = isAiReady(aiState);
   const initial = document.working.text ?? '';
   const output = draft?.text ?? initial;
   const hasDraft = draft !== null;
@@ -314,6 +318,11 @@ export function ConflictEditor({
             </section>
           )}
           {mergeError && <p role="status">{mergeError}</p>}
+          {aiReady && (
+            <button type="button" disabled={locked} onClick={() => setAiResolveOpen(true)}>
+              Suggest resolution with AI
+            </button>
+          )}
           <label>
             Output
             <textarea
@@ -390,6 +399,18 @@ export function ConflictEditor({
         <button disabled={locked} onClick={() => apply('external')}>
           Open {document.externalTool} merge tool
         </button>
+      )}
+      {aiResolveOpen && (
+        <AiActionDialog
+          target={{ action: 'resolveConflict', repoId, pathBytes: document.pathBytes }}
+          applyLabel="Apply to output"
+          onApply={(aiOutput) => {
+            if (aiOutput.action === 'resolveConflict') {
+              change(aiOutput.resolvedText, null);
+            }
+          }}
+          onClose={() => setAiResolveOpen(false)}
+        />
       )}
       <div className="dialog-actions">
         {busy && (

@@ -50,6 +50,26 @@ export const commandCatalog = {
     category: 'Settings',
     keywords: 'external editor diff tool vscode code codium zed meld kdiff3 bcompare custom',
   },
+  'settings.ai': {
+    label: 'AI assistant',
+    category: 'Settings',
+    keywords: 'ai assistant llm openai anthropic api key commit message explain conflict pr draft',
+  },
+  'settings.agentStatus': {
+    label: 'Coding-agent status',
+    category: 'Settings',
+    keywords: 'coding agent status hook loopback local claude codex copilot session',
+  },
+  'ai.commitMessage': {
+    label: 'Generate commit message with AI',
+    category: 'AI',
+    keywords: 'ai generate commit message staged diff subject body',
+  },
+  'ai.explainCommit': {
+    label: 'Explain commit with AI',
+    category: 'AI',
+    keywords: 'ai explain commit summary diff details',
+  },
   'app.commands': {
     label: 'Command palette',
     category: 'Settings',

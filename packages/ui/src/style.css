@@ -2751,6 +2751,12 @@ section[aria-label='Staged'] .working-heading button {
 [data-command='settings.externalTools'] {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M10 14L20 4M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
 }
+[data-command='settings.ai'] {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z'/%3E%3C/svg%3E");
+}
+[data-command='settings.agentStatus'] {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='7' width='16' height='12' rx='3'/%3E%3Cpath d='M12 3v4M9 12h.01M15 12h.01M9 16h6'/%3E%3C/svg%3E");
+}
 [data-command='repository.openExternalEditor'] {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 9l-3 3 3 3M16 9l3 3-3 3M13 7l-2 10'/%3E%3C/svg%3E");
 }
@@ -3482,4 +3488,223 @@ aside.refs h3.ref-section-heading::before {
 .prediction-status {
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* Optional BYO-Key AI Assistant dialogs. */
+.ai-dialog,
+.ai-settings-dialog {
+  max-width: 720px;
+}
+.ai-consent-notice {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sidebar);
+  font-size: 12px;
+}
+.ai-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 12px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.ai-meta dt {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+}
+.ai-meta dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.ai-badge-note {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--tagBadgeBackground);
+  color: var(--tagBadgeText);
+  font-size: 12px;
+}
+.ai-payload-preview,
+.ai-output-text {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.ai-result-pre {
+  margin: 0 0 10px;
+  padding: 10px;
+  max-height: 50vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--editorBackground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ai-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.ai-key-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  margin: 4px 0 8px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--sidebar);
+  font-size: 12px;
+}
+.ai-quick-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--borderMuted);
+}
+.ai-quick-actions h3 {
+  margin: 0 0 4px;
+}
+.ai-pr-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+.ai-pr-row input {
+  flex: 1;
+}
+
+/* Optional local coding-agent status dialog and footer indicator. */
+.agent-status-dialog {
+  max-width: 720px;
+}
+.agent-receiver-meta {
+  padding: 8px 10px;
+  margin: 6px 0 10px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--sidebar);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.agent-receiver-meta p {
+  margin: 2px 0;
+}
+.agent-sessions,
+.agent-hook-setup {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--borderMuted);
+}
+.agent-sessions h3,
+.agent-hook-setup h3 {
+  margin: 0 0 6px;
+}
+.agent-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  max-height: 30vh;
+  overflow: auto;
+}
+.agent-session-row {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--borderMuted);
+}
+.agent-session-row:last-child {
+  border-bottom: none;
+}
+.agent-session-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-session-summary {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.badge.agent-state-working {
+  background: var(--branchBadgeBackground);
+  color: var(--branchBadgeText);
+  border-color: color-mix(in srgb, var(--branchBadgeText) 45%, transparent);
+}
+.badge.agent-state-waiting {
+  background: var(--tagBadgeBackground);
+  color: var(--tagBadgeText);
+  border-color: color-mix(in srgb, var(--tagBadgeText) 45%, transparent);
+}
+.badge.agent-state-error {
+  background: var(--errorBackground);
+  color: var(--dangerText);
+  border-color: var(--dangerBorder);
+}
+.badge.agent-state-idle {
+  background: var(--control);
+  color: var(--muted);
+  border-color: var(--border);
+}
+.agent-hook-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-hook-snippet {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--editorBackground);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+}
+.agent-footer-badge {
+  padding: 1px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.agent-footer-working {
+  background: var(--branchBadgeBackground);
+  color: var(--branchBadgeText);
+  border-color: color-mix(in srgb, var(--branchBadgeText) 45%, transparent);
+}
+.agent-footer-waiting {
+  background: var(--tagBadgeBackground);
+  color: var(--tagBadgeText);
+  border-color: color-mix(in srgb, var(--tagBadgeText) 45%, transparent);
+}
+.agent-footer-error {
+  background: var(--errorBackground);
+  color: var(--dangerText);
+  border-color: var(--dangerBorder);
+}
+.agent-footer-idle {
+  background: var(--control);
+  color: var(--secondary);
+  border-color: var(--border);
 }

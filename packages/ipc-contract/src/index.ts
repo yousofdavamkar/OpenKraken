@@ -20,6 +20,10 @@ import { repositoryTabRequests, repositoryTabsStateSchema } from './repository-t
 export * from './repository-tabs.js';
 import { externalToolsRequests, externalToolsResults } from './external-tools.js';
 export * from './external-tools.js';
+import { aiRequests, aiResults } from './ai.js';
+export * from './ai.js';
+import { agentStatusRequests, agentStatusResults, agentStatusEvents } from './agent-status.js';
+export * from './agent-status.js';
 import { userPreferencesRequests, userPreferencesResults } from './preferences.js';
 export * from './preferences.js';
 import { commitDraftRequests, commitDraftStateSchema } from './commit-drafts.js';
@@ -1520,6 +1524,8 @@ export const requestSchema = z.discriminatedUnion('method', [
   ...repositoryTabRequests,
   ...contextMenuRequests,
   ...externalToolsRequests,
+  ...aiRequests,
+  ...agentStatusRequests,
   ...userPreferencesRequests,
   worktreeAddRequest,
   ...terminalRequests,
@@ -2204,6 +2210,8 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('activity'), state: activityStateSchema }).strict(),
   z.object({ kind: z.literal('repositoryTabs'), state: repositoryTabsStateSchema }).strict(),
   ...externalToolsResults,
+  ...aiResults,
+  ...agentStatusResults,
   ...userPreferencesResults,
   z
     .object({ kind: z.literal('worktreePrunePreview'), preview: worktreePrunePreviewSchema })
@@ -2791,6 +2799,7 @@ export const desktopEventSchema = z.discriminatedUnion('type', [
     .object({ type: z.literal('gitRequestsInterrupted'), requestIds: z.array(requestId).max(8) })
     .strict(),
   activityEventSchema,
+  ...agentStatusEvents,
   ...terminalEvents,
   z.object({ type: z.literal('appearanceChanged'), state: appearancePreferencesSchema }).strict(),
   z
