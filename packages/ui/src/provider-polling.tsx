@@ -32,7 +32,14 @@ type ReadMethod =
   | 'providerPullFiles'
   | 'providerPullReviews'
   | 'providerPullComments'
-  | 'providerPullChecks';
+  | 'providerPullChecks'
+  | 'providerAzurePullRequests'
+  | 'providerAzurePullRequest'
+  | 'providerAzurePullThreads'
+  | 'providerAzurePullStatuses'
+  | 'providerAzureWorkItems'
+  | 'providerAzureWorkItem'
+  | 'providerAzureWorkItemComments';
 type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never;
 type PollRequest = WithoutId<Extract<Request, { method: ReadMethod }>>;
 export type PollRead = (request: PollRequest) => Promise<Result>;

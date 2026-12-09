@@ -1,3 +1,4 @@
+import { AzureRepositories } from './azure-projects.js';
 import { BitbucketWorkspaces } from './bitbucket-workspaces.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
@@ -228,6 +229,7 @@ export function ProviderRepositoryPicker({
     accountId: string,
     repository: ProviderRepository,
     provider: ProviderAccount['provider'],
+    accountOrigin: string,
   ) => void;
   collaboration?: 'pulls' | 'issues';
 }) {
@@ -264,10 +266,8 @@ export function ProviderRepositoryPicker({
       void window.openkraken.cancel(id);
     };
   }, [attempt, collaboration]);
-  const Pages =
-    state?.accounts.find((account) => account.id === accountId)?.provider === 'bitbucket'
-      ? BitbucketRepositories
-      : RepositoryPages;
+  const selectedAccount = state?.accounts.find((account) => account.id === accountId);
+  const Pages = selectedAccount?.provider === 'bitbucket' ? BitbucketRepositories : RepositoryPages;
   return (
     <section className="provider-picker" aria-label="Browse provider repositories">
       {unavailable && <p>Bitbucket issues are not available yet.</p>}
@@ -307,16 +307,40 @@ export function ProviderRepositoryPicker({
           </select>
         </label>
       )}
-      {accountId && state?.keychainAvailable && (
-        <Pages
-          key={accountId}
-          accountId={accountId}
-          onSelect={(repository) => {
-            const account = state.accounts.find((account) => account.id === accountId);
-            if (account) onSelect(repository.cloneUrl, accountId, repository, account.provider);
-          }}
-        />
-      )}
+      {accountId &&
+        state?.keychainAvailable &&
+        selectedAccount &&
+        (selectedAccount.provider === 'azure' ? (
+          <AzureRepositories
+            key={accountId}
+            accountId={accountId}
+            origin={selectedAccount.origin}
+            collaboration={collaboration}
+            onSelect={(repository) => {
+              onSelect(
+                repository.cloneUrl,
+                accountId,
+                repository,
+                selectedAccount.provider,
+                selectedAccount.origin,
+              );
+            }}
+          />
+        ) : (
+          <Pages
+            key={accountId}
+            accountId={accountId}
+            onSelect={(repository) => {
+              onSelect(
+                repository.cloneUrl,
+                accountId,
+                repository,
+                selectedAccount.provider,
+                selectedAccount.origin,
+              );
+            }}
+          />
+        ))}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { SavedReviewDrafts } from './saved-review-drafts.js';
 import { CommandButton } from './commands.js';
+import { AzurePullRequests } from './azure-pull-details.js';
 import { BitbucketPullDetails } from './bitbucket-pull-details.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
@@ -21,6 +22,7 @@ type RepositorySelection = {
   provider: ProviderAccount['provider'];
   accountId: string;
   origin: string;
+  repositoryId?: string;
   repository: ProviderPullListOptions['repository'];
 };
 function PullDetails({
@@ -520,83 +522,100 @@ function PullRequestDialog({ close }: { close: () => void }) {
     >
       <h2>{target?.provider === 'gitlab' ? 'Merge requests' : 'Pull requests'}</h2>
       {target ? (
-        <>
-          <p>
-            {target.origin}/{target.repository.owner}/{target.repository.name}
-          </p>
-          <div className="dialog-actions">
-            {target.provider !== 'bitbucket' && (
-              <CreatePullRequest
-                target={target}
-                created={() => {
-                  setState('open');
-                  setVersion((value) => value + 1);
-                }}
-              />
-            )}
-            <button type="button" onClick={() => setTarget(undefined)}>
-              Choose repository
-            </button>
-            <label>
-              {target.provider === 'gitlab' ? 'Merge-request state' : 'Pull-request state'}{' '}
-              <select
-                aria-label={
-                  target.provider === 'gitlab' ? 'Merge-request state' : 'Pull-request state'
-                }
-                value={state}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (
-                    value === 'open' ||
-                    (target.provider !== 'bitbucket' && value === 'closed') ||
-                    value === 'all' ||
-                    (target.provider === 'gitlab' && (value === 'merged' || value === 'locked')) ||
-                    (target.provider === 'bitbucket' &&
-                      (value === 'merged' || value === 'declined' || value === 'superseded'))
-                  )
-                    setState(value);
-                }}
-              >
-                <option value="open">Open</option>
-                {target.provider !== 'bitbucket' && (
-                  <option value="closed">
-                    {target.provider === 'gitlab' ? 'Closed' : 'Closed (including merged)'}
-                  </option>
-                )}
-                {target.provider === 'gitlab' && (
-                  <>
-                    <option value="merged">Merged</option>
-                    <option value="locked">Locked</option>
-                  </>
-                )}
-                {target.provider === 'bitbucket' && (
-                  <>
-                    <option value="merged">Merged</option>
-                    <option value="declined">Declined</option>
-                    <option value="superseded">Superseded</option>
-                  </>
-                )}
-                <option value="all">All</option>
-              </select>
-            </label>
-          </div>
-          <ProviderPolling
-            key={`${target.accountId}/${target.repository.owner}/${target.repository.name}/${state}/${version}`}
-            accountId={target.accountId}
-            scope={`pulls/${target.repository.owner}/${target.repository.name}`}
-          >
-            <PullPages target={target} state={state} />
-          </ProviderPolling>
-        </>
+        target.provider === 'azure' && target.repositoryId ? (
+          <AzurePullRequests
+            target={{
+              accountId: target.accountId,
+              origin: target.origin,
+              repository: {
+                project: target.repository.owner,
+                repositoryId: target.repositoryId,
+                repositoryName: target.repository.name,
+              },
+            }}
+            onChooseRepository={() => setTarget(undefined)}
+          />
+        ) : (
+          <>
+            <p>
+              {target.origin}/{target.repository.owner}/{target.repository.name}
+            </p>
+            <div className="dialog-actions">
+              {target.provider !== 'bitbucket' && (
+                <CreatePullRequest
+                  target={target}
+                  created={() => {
+                    setState('open');
+                    setVersion((value) => value + 1);
+                  }}
+                />
+              )}
+              <button type="button" onClick={() => setTarget(undefined)}>
+                Choose repository
+              </button>
+              <label>
+                {target.provider === 'gitlab' ? 'Merge-request state' : 'Pull-request state'}{' '}
+                <select
+                  aria-label={
+                    target.provider === 'gitlab' ? 'Merge-request state' : 'Pull-request state'
+                  }
+                  value={state}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (
+                      value === 'open' ||
+                      (target.provider !== 'bitbucket' && value === 'closed') ||
+                      value === 'all' ||
+                      (target.provider === 'gitlab' &&
+                        (value === 'merged' || value === 'locked')) ||
+                      (target.provider === 'bitbucket' &&
+                        (value === 'merged' || value === 'declined' || value === 'superseded'))
+                    )
+                      setState(value);
+                  }}
+                >
+                  <option value="open">Open</option>
+                  {target.provider !== 'bitbucket' && (
+                    <option value="closed">
+                      {target.provider === 'gitlab' ? 'Closed' : 'Closed (including merged)'}
+                    </option>
+                  )}
+                  {target.provider === 'gitlab' && (
+                    <>
+                      <option value="merged">Merged</option>
+                      <option value="locked">Locked</option>
+                    </>
+                  )}
+                  {target.provider === 'bitbucket' && (
+                    <>
+                      <option value="merged">Merged</option>
+                      <option value="declined">Declined</option>
+                      <option value="superseded">Superseded</option>
+                    </>
+                  )}
+                  <option value="all">All</option>
+                </select>
+              </label>
+            </div>
+            <ProviderPolling
+              key={`${target.accountId}/${target.repository.owner}/${target.repository.name}/${state}/${version}`}
+              accountId={target.accountId}
+              scope={`pulls/${target.repository.owner}/${target.repository.name}`}
+            >
+              <PullPages target={target} state={state} />
+            </ProviderPolling>
+          </>
+        )
       ) : (
         <ProviderRepositoryPicker
           collaboration="pulls"
-          onSelect={(url, accountId, repository, provider) => {
+          onSelect={(url, accountId, repository, provider, accountOrigin) => {
             setState('open');
             setTarget({
               provider,
               accountId,
-              origin: new URL(url).origin,
+              origin: provider === 'azure' ? accountOrigin : new URL(url).origin,
+              repositoryId: repository.id,
               repository: { owner: repository.owner, name: repository.name },
             });
           }}

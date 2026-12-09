@@ -172,6 +172,8 @@ import {
   deviceStartSchema,
   deviceChallengeSchema,
 } from './providers.js';
+import { azureRequests, azureResults } from './azure.js';
+export * from './azure.js';
 export * from './providers.js';
 export { providerPatchLines } from './provider-patch.js';
 
@@ -1921,6 +1923,7 @@ export const requestSchema = z.discriminatedUnion('method', [
       operation: providerGitOperationSchema,
     })
     .strict(),
+  ...azureRequests,
   z
     .object({
       id: requestId,
@@ -2439,6 +2442,7 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('providerPollingPolicy'), policy: providerPollingPolicySchema })
     .strict(),
+  ...azureResults,
   z
     .object({
       kind: z.literal('providerBitbucketWorkspaces'),

@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  encodeAzurePathSegment,
+  providerAzureCloneUrlSchema,
+  providerAzureNameSchema,
+  providerAzureOriginSchema,
+  providerAzureUuidSchema,
+} from './azure.js';
 
 export const providerRetryAtSchema = z.number().int().nonnegative().max(8640000000000000);
 export const providerPollingPolicySchema = z
@@ -38,9 +45,13 @@ const providerNumericIdSchema = z.string().regex(/^[1-9][0-9]{0,19}$/);
 export const providerAccountSchema = z
   .object({
     id: z.string().regex(/^[0-9a-f]{64}$/),
-    provider: z.enum(['github', 'gitlab', 'bitbucket']),
-    origin: providerOriginSchema,
-    providerUserId: z.union([providerNumericIdSchema, providerBitbucketIdSchema]),
+    provider: z.enum(['github', 'gitlab', 'bitbucket', 'azure']),
+    origin: z.union([providerOriginSchema, providerAzureOriginSchema]),
+    providerUserId: z.union([
+      providerNumericIdSchema,
+      providerBitbucketIdSchema,
+      providerAzureUuidSchema,
+    ]),
     login: z.string().min(1).max(255),
     authentication: z.enum(['device', 'pkce']).optional(),
     expiresAt: z.number().int().positive().optional(),
@@ -51,10 +62,15 @@ export const providerAccountSchema = z
       (account.authentication !== 'device' ||
         (account.provider === 'github' && account.origin === 'https://github.com')) &&
       (account.authentication !== 'pkce' || account.provider === 'gitlab') &&
-      (account.provider === 'bitbucket'
-        ? account.origin === 'https://bitbucket.org' &&
-          providerBitbucketIdSchema.safeParse(account.providerUserId).success
-        : providerNumericIdSchema.safeParse(account.providerUserId).success),
+      (account.provider === 'azure'
+        ? account.authentication === undefined &&
+          providerAzureOriginSchema.safeParse(account.origin).success &&
+          providerAzureUuidSchema.safeParse(account.providerUserId).success
+        : providerOriginSchema.safeParse(account.origin).success &&
+          (account.provider === 'bitbucket'
+            ? account.origin === 'https://bitbucket.org' &&
+              providerBitbucketIdSchema.safeParse(account.providerUserId).success
+            : providerNumericIdSchema.safeParse(account.providerUserId).success)),
   );
 export const providerAccountsSchema = z
   .object({
@@ -64,8 +80,8 @@ export const providerAccountsSchema = z
   .strict();
 export const providerConnectSchema = z
   .object({
-    provider: z.enum(['github', 'gitlab', 'bitbucket']),
-    origin: providerOriginSchema,
+    provider: z.enum(['github', 'gitlab', 'bitbucket', 'azure']),
+    origin: z.union([providerOriginSchema, providerAzureOriginSchema]),
     token: z
       .string()
       .min(1)
@@ -73,7 +89,12 @@ export const providerConnectSchema = z
       .regex(/^[\x21-\x7e]+$/),
   })
   .strict()
-  .refine((input) => input.provider !== 'bitbucket' || input.origin === 'https://bitbucket.org');
+  .refine((input) =>
+    input.provider === 'azure'
+      ? providerAzureOriginSchema.safeParse(input.origin).success
+      : providerOriginSchema.safeParse(input.origin).success &&
+        (input.provider !== 'bitbucket' || input.origin === 'https://bitbucket.org'),
+  );
 export type ProviderAccount = z.infer<typeof providerAccountSchema>;
 export type ProviderAccounts = z.infer<typeof providerAccountsSchema>;
 export type ProviderConnect = z.infer<typeof providerConnectSchema>;
@@ -184,9 +205,9 @@ export type ProviderBitbucketRepositoriesOptions = z.infer<
 >;
 export const providerRepositorySchema = z
   .object({
-    id: z.union([providerNumericIdSchema, providerBitbucketIdSchema]),
-    owner: providerNamespaceSchema,
-    name: providerRepositoryPathComponentSchema,
+    id: z.union([providerNumericIdSchema, providerBitbucketIdSchema, providerAzureUuidSchema]),
+    owner: z.union([providerNamespaceSchema, providerAzureNameSchema]),
+    name: z.union([providerRepositoryPathComponentSchema, providerAzureNameSchema]),
     description: z.string().max(4096),
     private: z.boolean(),
     visibility: z.enum(['public', 'internal', 'private']).optional(),
@@ -197,8 +218,23 @@ export const providerRepositorySchema = z
   .refine((repo) => {
     try {
       const url = new URL(repo.cloneUrl);
+      if (providerAzureUuidSchema.safeParse(repo.id).success) {
+        if (
+          !providerAzureNameSchema.safeParse(repo.owner).success ||
+          !providerAzureNameSchema.safeParse(repo.name).success
+        )
+          return false;
+        const suffix = `/${encodeAzurePathSegment(repo.owner)}/_git/${encodeAzurePathSegment(repo.name)}`;
+        return (
+          repo.cloneUrl.endsWith(suffix) &&
+          providerAzureOriginSchema.safeParse(repo.cloneUrl.slice(0, -suffix.length)).success &&
+          (repo.visibility === undefined || repo.private === (repo.visibility !== 'public'))
+        );
+      }
       return (
         providerOriginSchema.safeParse(url.origin).success &&
+        providerNamespaceSchema.safeParse(repo.owner).success &&
+        providerRepositoryPathComponentSchema.safeParse(repo.name).success &&
         (!providerBitbucketIdSchema.safeParse(repo.id).success ||
           (url.origin === 'https://bitbucket.org' && !repo.owner.includes('/'))) &&
         (repo.visibility === undefined || repo.private === (repo.visibility !== 'public')) &&
@@ -222,6 +258,7 @@ export const providerCloneUrlSchema = z
   .string()
   .max(4096)
   .refine((value) => {
+    if (providerAzureCloneUrlSchema.safeParse(value).success) return true;
     try {
       const url = new URL(value);
       const parts = url.pathname.split('/');
