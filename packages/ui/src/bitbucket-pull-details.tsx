@@ -197,7 +197,7 @@ export function BitbucketPullDetails({
   refreshList,
 }: {
   target: {
-    provider?: 'github' | 'gitlab' | 'bitbucket' | 'bitbucket-dc';
+    provider?: 'github' | 'gitlab' | 'bitbucket' | 'bitbucket-dc' | 'azure';
     origin?: string;
     accountId: string;
     currentUserId?: string;

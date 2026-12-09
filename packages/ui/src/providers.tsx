@@ -6,7 +6,7 @@ import { SavedIssueDrafts } from './saved-issue-drafts.js';
 import { SavedReviewDrafts } from './saved-review-drafts.js';
 import { CommandButton } from './commands.js';
 import { useEffect, useRef, useState } from 'react';
-import type { ProviderAccounts, Request } from '@openkraken/ipc-contract';
+import type { ProviderAccount, ProviderAccounts, Request } from '@openkraken/ipc-contract';
 import { GitLabSignIn } from './gitlab-sign-in.js';
 import { GitHubSignIn } from './github-sign-in.js';
 import { BitbucketSignIn } from './bitbucket-sign-in.js';
