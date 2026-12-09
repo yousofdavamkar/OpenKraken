@@ -1,6 +1,29 @@
 # M8 reference performance checkpoint
 
-The sidebar now mounts a bounded set of reference controls on large repositories. **The 50,000-reference first-paint gate remains failing.** No budget was changed. Raw measurements, including the initial full-Linux outlier and all five later samples, are retained in [m8-reference-performance.json](m8-reference-performance.json).
+The sidebar mounts a bounded set of reference controls on large repositories, and **as of 2026-12-09 (commit `b34b766`, merged at `cab6e46` and verified at `da014b2`) the 50,000-distinct-ref first-paint gate now passes under the 500 ms budget** without relaxing any threshold, weakening validation, or breaking Git 2.38.0 compatibility. All prior failing checkpoints and experiments are retained below for provenance, alongside [m8-reference-performance.json](m8-reference-performance.json).
+
+## Passing 50,000-ref first-paint optimization (Wave 6A, `b34b766` / `da014b2`)
+
+On Linux x64 (Intel i7-9750H 6c/12t, Git 2.53.0, Electron 45.2.1 `tests/e2e/benchmark.test.ts`), combining partitioned parallel direct `for-each-ref` (`--start-after`/`--count` when supported, with automatic fallback on Git 2.38.0 / exit code 129, loose-ref overflow, non-UTF-8, or concurrent mutations), pipelined `open(..., { preloadSnapshot: true })` with native HEAD-dominance proof, streaming 6-field `RefsParser` + zero-copy `splice(2)` supervisor I/O (`apps/askpass/supervisor.go`), single-pass `.strict()` `'packedRefs'` staged transfer, topology-first Graph Worker layout with deferred cooperative search indexing, CSS icon pre-warming, and targeted Zustand selectors reduced 50,000-distinct-ref first paint by **2.25x–2.36x**:
+
+| Fixture & profile                 |                   Before `firstPaintMs` |                     After `firstPaintMs` |          Speedup | After `page5000Ms` | After `p95FrameMs` | Mounted rows / refs |
+| --------------------------------- | --------------------------------------: | ---------------------------------------: | ---------------: | -----------------: | -----------------: | ------------------: |
+| `distinct` fresh (3 runs)         | 956.2 / 1,549.7 / 1,070.0 (med 1,070.0) | **462.8 / 474.6 / 499.4 (med 474.6 ms)** | **2.25x faster** |     121.9–198.7 ms |       16.7–16.8 ms |             31 / 24 |
+| `distinct` warm (restarted)       |                              1,042.6 ms |                             **441.0 ms** | **2.36x faster** |     136.3–144.4 ms |            16.8 ms |             31 / 24 |
+| `one-annotation` fresh (3 runs)   |     801.8 / 1,037.5 / 797.6 (med 801.8) | **484.3 / 478.4 / 481.5 (med 481.5 ms)** | **1.67x faster** |     130.9–186.7 ms |            16.7 ms |             31 / 24 |
+| `one-annotation` warm (restarted) |                                773.2 ms |                             **440.3 ms** | **1.76x faster** |     131.8–145.2 ms |            16.8 ms |             31 / 24 |
+| `nested-aliases` fresh            |                                606.8 ms |                             **427.1 ms** | **1.42x faster** |     151.2–167.1 ms |            16.8 ms |             31 / 21 |
+| `linux-complete.git` (1-ref)      |                                388.0 ms |                             **287.3 ms** | **1.35x faster** |     133.5–173.2 ms |            16.7 ms |              31 / 1 |
+
+Correctness, compatibility, and visual regression gates verified on `da014b2`:
+
+- **Full 302-page scale traversal (`one-annotation`, 50,000 refs, 1,505,199 commits)**: passed (`tests/e2e/history-traversal.test.ts`); commit digest (`eaab85397038b87b505b45e66e7e53b612d3a56a395ad1d5a1a386d7ece5e14f`) and 50,000-ref digest (`2d86979c1b92c04925f3e42d817168b7c2122e2f566293c497f3cf0f67f8b9fb`) matched native Git byte-for-byte.
+- **Git 2.38.0 compatibility (`OPENKRAKEN_GIT=.../git-2.38.0/bin/git`)**: 8/8 `packages/git-core` test files passed (**206 passed, 12 modern-Git-only skipped, 0 failed**), confirming clean automatic fallback when `--start-after` is unsupported.
+- **Canvas goldens & security**: all 6 visual goldens in `tests/e2e/graph.test.ts` passed unchanged, and `apps/desktop/security-audit.test.ts` + `apps/desktop/snapshot-transfer.test.ts` confirmed strict validation on the `'packedRefs'` staged transfer.
+
+---
+
+## Historical pre-Wave-6A checkpoints
 
 ## Restarting after a branch update on 50,000 refs
 

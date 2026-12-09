@@ -33,3 +33,26 @@ The rebuilt, unsigned TEST-ONLY DEB passed payload/mode/link/fuse checks and ext
 The prior renderer/URI/diagnostic checkpoint passed **132 focused tests and 11 Electron tests**; its exact evidence is in [M8 progress](m8-progress.md#diagnostic-url-apostrophes-and-boundary-review). Those numbers are not included in this turn's 43-test count.
 
 Logs for this checkpoint use `/tmp/openkraken-m8-update-security-{tests,e2e}.log` and `/tmp/openkraken-m8-security-{install,frozen-install,lint,package,package-smoke,deb,deb-verify,deb-guards}.log`. Audit responses are preserved in the linked artifact. Native Windows/macOS/ARM64 execution, production signatures/notarization, full-suite regression, large-repository performance gates and beta evidence are not established by this checkpoint.
+
+---
+
+## Comprehensive M8 security, crash recovery & profile compatibility pass (2026-12-09, `ef3eea5` / `da014b2`)
+
+Following completion of M6 and M7 feature sets (including Bitbucket Cloud/DC, Azure DevOps, Jira, SSH keys, Submodule add/remove, LFS lock/unlock, Git-Flow, external tools, CLI launch, AI assistant, local coding-agent hook, and Wave 6A `'packedRefs'` transfer), an exhaustive security and recovery hardening pass (`ef3eea5`, merged at `f6901a8` and re-verified on `da014b2`) established:
+
+- **100% strict IPC schema coverage (`apps/desktop/security-audit.test.ts`)**: Tightened 168 previously non-strict Zod object schemas across all 276 `requestSchema` variants and 80 `serviceRequestSchema` variants (plus Wave 6A's `'packedRefs'` transfer and strict `parseCommitValue` key-count verification). Automated schema-walking tests reject unknown keys on every request and service-request contract.
+- **New feature boundary hardening**:
+  - **AI assistant (`apps/desktop/src/ai-service.ts`)**: Redacts URL credentials and auth headers from AI prompt/diff payloads before preview/dispatch, and cancels in-flight requests + drops pending previews on window close.
+  - **Coding-agent hook (`apps/desktop/src/agent-status.ts`)**: Loopback-only `127.0.0.1` HTTP server with `0o600` bearer token file (`agent-hook.json`), constant-time token comparison, bounded payload size, and canonical repo path matching.
+  - **External tools (`apps/desktop/src/external-tools.ts`)**: Unconditionally rejects `\` and `:` across platforms in tool argument/path validation and executes binaries exclusively via `execFile(..., { shell: false })`.
+  - **Vault file security**: `ProviderVault`, `JiraVault`, and `AiVault` enforce `0o700` directories, `0o077` umask / `0o600` files, `O_NOFOLLOW`, and `nlink === 1`.
+- **Cross-file vault crash recovery (`apps/desktop/vault-recovery.test.ts`)**: Recovers cleanly from interrupted `.tmp` writes, quarantines corrupt JSON files as `.corrupt-*`, and reports orphaned or missing keychain entries without destructively wiping surviving accounts.
+- **Forward-version profile schema compatibility (`apps/desktop/src/profile-version.ts`, `apps/desktop/profile-migration.test.ts`)**: Non-destructively detects and preserves newer-version profile JSON files read-only across `AppSettings`, `RepositoryTabStore`, `ActivityLog`, `Diagnostics`, `Updates`, `AiService`, and `AgentStatus`.
+- **AppImage interrupted-update recovery (`apps/askpass/restart_recovery_linux_test.go`)**: Covers post-rename rollback, missing-target interrupted recovery, externally modified target refusal, unexpected update-folder file refusal, and pre-rename hard-link relaunch (8/8 Go tests/subtests + `go vet` passed).
+- **Production dependency audit (2026-12-09)**: `pnpm audit --prod --json` returned **0 vulnerabilities** across all **134 production dependencies** (120 dependencies + 14 optionalDependencies). Dev-only advisories remain limited to build/test tooling (`node-gyp`/`electron-builder`/`eslint`).
+- **Verification on `da014b2`**:
+  - Full Vitest suite (`OPENKRAKEN_LFS_TEST=1`): **164/164 files, 1,407 passed, 18 skipped, 0 failed**.
+  - Go tests & `go vet` (`apps/askpass`): **passed**.
+  - `tsc -b`, `eslint`, `prettier --check .`, and `node scripts/package.mjs` (Debian 13 Node-API 8 native `node-pty` rebuild + Linux x64 ASAR bundle + hardened Electron fuse verification): **passed**.
+  - Playwright Electron E2E: **326 passed** across Playwright-launched suites (zero functional failures) + **86/86 passed** on post-Wave-6A verification including `security.test.ts` and all 6 Canvas goldens. Direct non-Playwright `execFile(electron)` launch tests (7 tests in `crash-reporting.test.ts`/`repository-links.test.ts`) and `scripts/smoke-package.mjs` remain blocked on this Ubuntu 24.04 workstation by `kernel.apparmor_restrict_unprivileged_userns=1` requiring root-owned `4755` `chrome-sandbox` (intentionally not bypassed).
+- **Remaining external release gates**: Native macOS and Windows CI execution, Apple Developer ID signing & notarization, Windows Authenticode signing & MSI lifecycle execution, RPM OpenPGP release signing, hosted production update feed & Sentry receiver, beta distribution, and project license selection.
