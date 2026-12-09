@@ -1,20 +1,29 @@
 import { ProviderDraftEncryptionUnavailable, useIssueDraft } from './review-draft.js';
 import { useEffect, useRef, useState } from 'react';
 import {
-  providerWriteIssueSchema,
+  providerBitbucketIssueIntentSchema,
+  providerBitbucketIssueKindSchema,
+  providerBitbucketIssuePrioritySchema,
+  providerBitbucketIssueStateSchema,
   providerGitLabIssueIntentSchema,
-  type ProviderGitLabIssueActionPreview,
-  type ProviderWriteGitLabIssue,
-  type ProviderAccount,
+  providerWriteIssueSchema,
   type IssueDraft,
   type IssueDraftScope,
-  type ProviderWriteIssue,
+  type ProviderAccount,
+  type ProviderBitbucketIssueActionPreview,
+  type ProviderBitbucketIssueKind,
+  type ProviderBitbucketIssuePriority,
+  type ProviderBitbucketIssueState,
+  type ProviderGitLabIssueActionPreview,
   type ProviderIssueActionPreview,
-  type ProviderIssueWriteResult,
-  type ProviderIssuePage,
   type ProviderIssueCommentsPage,
   type ProviderIssueDetails,
   type ProviderIssueOptions,
+  type ProviderIssuePage,
+  type ProviderIssueWriteResult,
+  type ProviderWriteBitbucketIssue,
+  type ProviderWriteGitLabIssue,
+  type ProviderWriteIssue,
 } from '@openkraken/ipc-contract';
 export type IssueTarget = {
   provider: ProviderAccount['provider'];
@@ -47,23 +56,45 @@ export function IssueActionDialog({
     request = useRef<string | undefined>(undefined);
   const cancelled = useRef(false);
   const protectedSubmission = useRef(false);
+  const gitlab = target.provider === 'gitlab';
+  const bitbucket = target.provider === 'bitbucket';
   const [fields, setFields] = useState<Omit<IssueDraft, 'uncertain'>>({
     title: '',
     body: '',
     confidential: false,
     internal: false,
     reason: 'completed',
+    ...(bitbucket
+      ? {
+          bitbucketState:
+            intent.action === 'state' ? (intent.state === 'closed' ? 'resolved' : 'open') : 'open',
+          bitbucketKind: 'bug',
+          bitbucketPriority: 'major',
+        }
+      : {}),
   });
-  const { title, body, confidential, internal, reason } = fields;
-  const gitlab = target.provider === 'gitlab';
+  const {
+    title,
+    body,
+    confidential,
+    internal,
+    reason,
+    bitbucketState,
+    bitbucketKind,
+    bitbucketPriority,
+  } = fields;
   const [dirty, setDirty] = useState(false),
     [discard, setDiscard] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [preview, setPreview] = useState<
-    ProviderIssueActionPreview | ProviderGitLabIssueActionPreview
+    | ProviderIssueActionPreview
+    | ProviderGitLabIssueActionPreview
+    | ProviderBitbucketIssueActionPreview
   >();
-  const [prepared, setPrepared] = useState<ProviderWriteIssue | ProviderWriteGitLabIssue>();
+  const [prepared, setPrepared] = useState<
+    ProviderWriteIssue | ProviderWriteGitLabIssue | ProviderWriteBitbucketIssue
+  >();
   const [result, setResult] = useState<ProviderIssueWriteResult>();
   const [uncertain, setUncertain] = useState(false),
     [changed, setChanged] = useState(false);
@@ -96,44 +127,71 @@ export function IssueActionDialog({
   }, []);
   const actionLabel = issueActionLabel(intent);
   const draft = (revision: string) =>
-    gitlab
+    bitbucket
       ? intent.action === 'create'
-        ? { action: 'create', repository: target.repository, title, body, confidential }
+        ? {
+            action: 'create',
+            repository: target.repository,
+            title,
+            body,
+            ...(bitbucketKind ? { kind: bitbucketKind } : {}),
+            ...(bitbucketPriority ? { priority: bitbucketPriority } : {}),
+          }
         : intent.action === 'comment'
           ? {
               action: 'comment',
               repository: target.repository,
               number: intent.number,
               body,
-              internal,
             }
           : {
               action: 'state',
               repository: target.repository,
               number: intent.number,
-              state: intent.state,
+              state: bitbucketState ?? (intent.state === 'closed' ? 'resolved' : 'open'),
             }
-      : intent.action === 'create'
-        ? { action: 'create', repository: target.repository, title, body }
-        : intent.action === 'comment'
-          ? {
-              action: 'comment',
-              repository: target.repository,
-              number: intent.number,
-              revision,
-              body,
-            }
-          : {
-              action: 'state',
-              repository: target.repository,
-              number: intent.number,
-              revision,
-              state: intent.state,
-              reason: intent.state === 'open' ? 'reopened' : reason,
-            };
-  const valid = (gitlab ? providerGitLabIssueIntentSchema : providerWriteIssueSchema).safeParse(
-    draft('a'.repeat(64)),
-  ).success;
+      : gitlab
+        ? intent.action === 'create'
+          ? { action: 'create', repository: target.repository, title, body, confidential }
+          : intent.action === 'comment'
+            ? {
+                action: 'comment',
+                repository: target.repository,
+                number: intent.number,
+                body,
+                internal,
+              }
+            : {
+                action: 'state',
+                repository: target.repository,
+                number: intent.number,
+                state: intent.state,
+              }
+        : intent.action === 'create'
+          ? { action: 'create', repository: target.repository, title, body }
+          : intent.action === 'comment'
+            ? {
+                action: 'comment',
+                repository: target.repository,
+                number: intent.number,
+                revision,
+                body,
+              }
+            : {
+                action: 'state',
+                repository: target.repository,
+                number: intent.number,
+                revision,
+                state: intent.state,
+                reason: intent.state === 'open' ? 'reopened' : reason,
+              };
+  const valid = (
+    bitbucket
+      ? providerBitbucketIssueIntentSchema
+      : gitlab
+        ? providerGitLabIssueIntentSchema
+        : providerWriteIssueSchema
+  ).safeParse(draft('a'.repeat(64))).success;
   const preparedIntent = prepared && ('intent' in prepared ? prepared.intent : prepared);
   const review = async () => {
     if (request.current || !valid || !storage.ready) return;
@@ -141,7 +199,7 @@ export function IssueActionDialog({
     setError('');
     setPrepared(undefined);
     setPreview(undefined);
-    if (intent.action === 'create' && !gitlab) {
+    if (intent.action === 'create' && !gitlab && !bitbucket) {
       const parsed = providerWriteIssueSchema.safeParse(draft(''));
       if (parsed.success) {
         setPrepared(parsed.data);
@@ -153,6 +211,22 @@ export function IssueActionDialog({
     request.current = id;
     setBusy(true);
     try {
+      if (bitbucket) {
+        const parsed = providerBitbucketIssueIntentSchema.parse(draft(''));
+        const response = await window.openkraken.request({
+          id,
+          method: 'providerBitbucketIssueActionPreview',
+          accountId: target.accountId,
+          options: parsed,
+        });
+        if (response.kind === 'providerBitbucketIssueActionPreview') {
+          setPreview(response.preview);
+          setPrepared({ intent: parsed, revision: response.preview.revision });
+          if (parsed.action === 'create') setFields({ ...fields, title: parsed.title });
+        } else if (response.kind === 'error') setError(response.message);
+        else if (response.kind === 'cancelled') setError('Issue review cancelled.');
+        return;
+      }
       if (gitlab) {
         const parsed = providerGitLabIssueIntentSchema.parse(draft(''));
         const response = await window.openkraken.request({
@@ -238,19 +312,26 @@ export function IssueActionDialog({
         return;
       }
       const response = await window.openkraken.request(
-        'intent' in prepared
+        bitbucket && 'intent' in prepared
           ? {
               id,
-              method: 'providerWriteGitLabIssue',
+              method: 'providerWriteBitbucketIssue',
               accountId: target.accountId,
-              options: prepared,
+              options: prepared as ProviderWriteBitbucketIssue,
             }
-          : {
-              id,
-              method: 'providerWriteIssue',
-              accountId: target.accountId,
-              options: prepared,
-            },
+          : 'intent' in prepared
+            ? {
+                id,
+                method: 'providerWriteGitLabIssue',
+                accountId: target.accountId,
+                options: prepared as ProviderWriteGitLabIssue,
+              }
+            : {
+                id,
+                method: 'providerWriteIssue',
+                accountId: target.accountId,
+                options: prepared,
+              },
       );
       if (response.kind === 'providerIssueWritten') {
         setResult(response.result);
@@ -336,7 +417,10 @@ export function IssueActionDialog({
   const reached =
     inspection?.kind === 'state' &&
     intent.action === 'state' &&
-    inspection.issue.state === intent.state;
+    ('provider' in inspection.issue && inspection.issue.provider === 'bitbucket'
+      ? inspection.issue.nativeState ===
+        (bitbucketState ?? (intent.state === 'closed' ? 'resolved' : 'open'))
+      : inspection.issue.state === intent.state);
   const reviewAgain = async () => {
     setBusy(true);
     try {
@@ -393,7 +477,7 @@ export function IssueActionDialog({
             Issue title
             <input
               readOnly={uncertain}
-              maxLength={gitlab ? 255 : 256}
+              maxLength={gitlab || bitbucket ? 255 : 256}
               value={title}
               onChange={(event) => {
                 edit({ title: event.target.value });
@@ -414,6 +498,47 @@ export function IssueActionDialog({
               }}
             />
           </label>
+        )}
+        {bitbucket && intent.action === 'create' && (
+          <>
+            <label>
+              Issue kind
+              <select
+                aria-label="Issue kind"
+                disabled={uncertain}
+                value={bitbucketKind ?? 'bug'}
+                onChange={(event) => {
+                  const parsed = providerBitbucketIssueKindSchema.safeParse(event.target.value);
+                  if (parsed.success)
+                    edit({ bitbucketKind: parsed.data as ProviderBitbucketIssueKind });
+                }}
+              >
+                <option value="bug">Bug</option>
+                <option value="enhancement">Enhancement</option>
+                <option value="proposal">Proposal</option>
+                <option value="task">Task</option>
+              </select>
+            </label>
+            <label>
+              Priority
+              <select
+                aria-label="Priority"
+                disabled={uncertain}
+                value={bitbucketPriority ?? 'major'}
+                onChange={(event) => {
+                  const parsed = providerBitbucketIssuePrioritySchema.safeParse(event.target.value);
+                  if (parsed.success)
+                    edit({ bitbucketPriority: parsed.data as ProviderBitbucketIssuePriority });
+                }}
+              >
+                <option value="trivial">Trivial</option>
+                <option value="minor">Minor</option>
+                <option value="major">Major</option>
+                <option value="critical">Critical</option>
+                <option value="blocker">Blocker</option>
+              </select>
+            </label>
+          </>
         )}
         {gitlab && intent.action === 'create' && (
           <label>
@@ -442,7 +567,30 @@ export function IssueActionDialog({
           </label>
         )}
         {intent.action === 'state' &&
-          (gitlab ? (
+          (bitbucket ? (
+            <label>
+              Bitbucket issue state
+              <select
+                aria-label="Bitbucket issue state"
+                disabled={uncertain}
+                value={bitbucketState ?? (intent.state === 'closed' ? 'resolved' : 'open')}
+                onChange={(event) => {
+                  const parsed = providerBitbucketIssueStateSchema.safeParse(event.target.value);
+                  if (parsed.success)
+                    edit({ bitbucketState: parsed.data as ProviderBitbucketIssueState });
+                }}
+              >
+                <option value="open">Open</option>
+                <option value="new">New</option>
+                <option value="on hold">On hold</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+                <option value="invalid">Invalid</option>
+                <option value="duplicate">Duplicate</option>
+                <option value="wontfix">Wontfix</option>
+              </select>
+            </label>
+          ) : gitlab ? (
             <p>{intent.state === 'closed' ? 'Close' : 'Reopen'} this issue.</p>
           ) : intent.state === 'closed' ? (
             <label>
@@ -497,12 +645,17 @@ export function IssueActionDialog({
           {'internal' in preparedIntent && (
             <p>{preparedIntent.internal ? 'Internal note' : 'Ordinary note'}</p>
           )}
-          {preview?.issue && 'provider' in preview.issue && (
+          {preview?.issue && 'provider' in preview.issue && preview.issue.provider === 'gitlab' && (
             <p>
               {preview.issue.confidential ? 'Confidential issue' : 'Non-confidential issue'} ·{' '}
               {preview.issue.issueType}
             </p>
           )}
+          {preview?.issue &&
+            'provider' in preview.issue &&
+            preview.issue.provider === 'bitbucket' && (
+              <p>Current Bitbucket status: {preview.issue.nativeState}</p>
+            )}
           {preparedIntent.action !== 'state' ? (
             <pre>{preparedIntent.body || 'No description'}</pre>
           ) : (
@@ -524,7 +677,7 @@ export function IssueActionDialog({
           {result.kind === 'created'
             ? `Created issue #${result.issue.number}: ${result.issue.title}`
             : result.kind === 'updated'
-              ? `Issue #${result.issue.number} is now ${result.issue.state}.`
+              ? `Issue #${result.issue.number} is now ${'nativeState' in result.issue ? result.issue.nativeState : result.issue.state}.`
               : `Posted comment #${result.comment.id}.`}
         </p>
       )}
@@ -568,7 +721,7 @@ export function IssueActionDialog({
                             #{comment.id} · {comment.author ?? 'Deleted account'} ·{' '}
                             {new Date(comment.createdAt).toLocaleString()}
                           </summary>
-                          {'provider' in comment && (
+                          {'provider' in comment && comment.provider === 'gitlab' && (
                             <p>
                               {comment.system ? 'System activity' : 'User note'}
                               {comment.internal === true

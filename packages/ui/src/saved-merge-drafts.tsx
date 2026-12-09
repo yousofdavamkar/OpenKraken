@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { MergeDraft, MergeDraftScope, ProviderAccount } from '@openkraken/ipc-contract';
 import { GitHubMergeDialog } from './pull-merge.js';
 import { GitLabMergeDialog } from './gitlab-merge.js';
+import { BitbucketMergeDialog } from './bitbucket-merge.js';
 
 export function SavedMergeDrafts({ account }: { account: ProviderAccount }) {
   const [expanded, setExpanded] = useState(false);
@@ -129,7 +130,7 @@ export function SavedMergeDrafts({ account }: { account: ProviderAccount }) {
                   {draft.title && <pre aria-label="Saved merge title">{draft.title}</pre>}
                   {draft.message && <pre aria-label="Saved merge message">{draft.message}</pre>}
                 </>
-              ) : (
+              ) : draft.provider === 'gitlab' ? (
                 <>
                   <p>
                     Squash commits ·{' '}
@@ -146,6 +147,12 @@ export function SavedMergeDrafts({ account }: { account: ProviderAccount }) {
                   {draft.squashMessage && (
                     <pre aria-label="Saved squash message">{draft.squashMessage}</pre>
                   )}
+                </>
+              ) : (
+                <>
+                  <p>Merge strategy · {draft.strategy}</p>
+                  <p>Close source branch · {draft.closeSourceBranch ? 'Yes' : 'No'}</p>
+                  {draft.message && <pre aria-label="Saved merge message">{draft.message}</pre>}
                 </>
               )}
               <p>{draft.defaults ? 'Use provider default messages' : 'Use custom messages'}</p>
@@ -166,9 +173,19 @@ export function SavedMergeDrafts({ account }: { account: ProviderAccount }) {
                   Discard saved merge draft
                 </button>
               )}
-              {review && (
-                <Dialog target={{ ...selected.scope, origin: account.origin }} close={reload} />
-              )}
+              {review &&
+                (account.provider === 'bitbucket' || account.provider === 'bitbucket-dc' ? (
+                  <BitbucketMergeDialog
+                    target={{
+                      ...selected.scope,
+                      provider: account.provider,
+                      origin: account.origin,
+                    }}
+                    close={reload}
+                  />
+                ) : (
+                  <Dialog target={{ ...selected.scope, origin: account.origin }} close={reload} />
+                ))}
             </>
           )}
           {error && <p role="alert">{error}</p>}

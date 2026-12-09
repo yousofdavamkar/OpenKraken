@@ -70,6 +70,48 @@ import {
   providerBitbucketStatusesPageSchema,
   providerBitbucketCommentsOptionsSchema,
   providerBitbucketCommentsPageSchema,
+  providerBitbucketCommentIntentSchema,
+  providerBitbucketCommentPreviewSchema,
+  providerWriteBitbucketCommentSchema,
+  providerBitbucketCommentWrittenSchema,
+  providerBitbucketReviewIntentSchema,
+  providerBitbucketReviewPreviewSchema,
+  providerWriteBitbucketReviewSchema,
+  providerBitbucketReviewWrittenSchema,
+  providerBitbucketCreatePullIntentSchema,
+  providerBitbucketCreatePullPreviewSchema,
+  providerBitbucketCreatePullSchema,
+  providerBitbucketMergeIntentSchema,
+  providerBitbucketMergePreviewSchema,
+  providerBitbucketMergePullSchema,
+  providerBitbucketMergedSchema,
+  providerBitbucketIssueIntentSchema,
+  providerBitbucketIssueActionPreviewSchema,
+  providerWriteBitbucketIssueSchema,
+  bitbucketStartSchema,
+  bitbucketChallengeSchema,
+  providerBitbucketDcProjectPageSchema,
+  providerBitbucketDcRepositoriesOptionsSchema,
+  providerBitbucketDcPullDetailsSchema,
+  providerBitbucketDcFilesOptionsSchema,
+  providerBitbucketDcDiffOptionsSchema,
+  providerBitbucketDcCommentsOptionsSchema,
+  providerBitbucketDcCommentsPageSchema,
+  providerBitbucketDcMergeabilitySchema,
+  providerBitbucketDcCommentIntentSchema,
+  providerBitbucketDcCommentPreviewSchema,
+  providerWriteBitbucketDcCommentSchema,
+  providerBitbucketDcCommentWrittenSchema,
+  providerBitbucketDcReviewIntentSchema,
+  providerBitbucketDcReviewPreviewSchema,
+  providerWriteBitbucketDcReviewSchema,
+  providerBitbucketDcReviewWrittenSchema,
+  providerBitbucketDcCreatePullIntentSchema,
+  providerBitbucketDcCreatePullPreviewSchema,
+  providerBitbucketDcCreatePullSchema,
+  providerBitbucketDcMergeIntentSchema,
+  providerBitbucketDcMergePreviewSchema,
+  providerBitbucketDcMergePullSchema,
 } from './providers.js';
 import {
   providerBitbucketFilesOptionsSchema,
@@ -165,7 +207,7 @@ import {
   deviceChallengeSchema,
 } from './providers.js';
 export * from './providers.js';
-export { providerPatchLines } from './provider-patch.js';
+export { providerPatchLines, bitbucketPatchLines } from './provider-patch.js';
 
 export const oidSchema = z.string().regex(objectIdPattern);
 export const headSchema = z.discriminatedUnion('kind', [
@@ -1867,6 +1909,234 @@ export const requestSchema = z.discriminatedUnion('method', [
   z
     .object({
       id: requestId,
+      method: z.literal('providerBitbucketCommentPreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketCommentIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerWriteBitbucketComment'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerWriteBitbucketCommentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketReviewPreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketReviewIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerWriteBitbucketReview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerWriteBitbucketReviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerPreviewBitbucketPull'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketCreatePullIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerCreateBitbucketPull'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketCreatePullSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketMergePreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketMergeIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerMergeBitbucketPull'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketMergePullSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketIssueActionPreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketIssueIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerWriteBitbucketIssue'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerWriteBitbucketIssueSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketStart'),
+      options: bitbucketStartSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketPoll'),
+      challengeId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketOpen'),
+      challengeId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketCancel'),
+      challengeId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcProjects'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      page: providerRepositoryPageNumberSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcRepositories'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcRepositoriesOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcPullRequest'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerPullOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcPullFiles'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcFilesOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcPullDiff'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcDiffOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcPullComments'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcCommentsOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcPullMergeability'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerPullOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcCommentPreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcCommentIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerWriteBitbucketDcComment'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerWriteBitbucketDcCommentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcReviewPreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcReviewIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerWriteBitbucketDcReview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerWriteBitbucketDcReviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerPreviewBitbucketDcPull'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcCreatePullIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerCreateBitbucketDcPull'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcCreatePullSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerBitbucketDcMergePreview'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcMergeIntentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('providerMergeBitbucketDcPull'),
+      accountId: z.string().regex(/^[0-9a-f]{64}$/),
+      options: providerBitbucketDcMergePullSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
       method: z.literal('providerMergeRequest'),
       accountId: z.string().regex(/^[0-9a-f]{64}$/),
       options: providerPullOptionsSchema,
@@ -2394,6 +2664,116 @@ export const resultSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('providerBitbucketPullRequest'),
       pullRequest: providerBitbucketPullDetailsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketCommentPreview'),
+      preview: providerBitbucketCommentPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketCommentWritten'),
+      result: providerBitbucketCommentWrittenSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketReviewPreview'),
+      preview: providerBitbucketReviewPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketReviewWritten'),
+      result: providerBitbucketReviewWrittenSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketPullCreationPreview'),
+      preview: providerBitbucketCreatePullPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketMergePreview'),
+      preview: providerBitbucketMergePreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketMerged'),
+      result: providerBitbucketMergedSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketIssueActionPreview'),
+      preview: providerBitbucketIssueActionPreviewSchema,
+    })
+    .strict(),
+  z.object({ kind: z.literal('providerBitbucket'), challenge: bitbucketChallengeSchema }).strict(),
+  z.object({ kind: z.literal('providerBitbucketOpened') }).strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcProjects'),
+      page: providerBitbucketDcProjectPageSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcPullRequest'),
+      pullRequest: providerBitbucketDcPullDetailsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcPullComments'),
+      page: providerBitbucketDcCommentsPageSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcPullMergeability'),
+      mergeability: providerBitbucketDcMergeabilitySchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcCommentPreview'),
+      preview: providerBitbucketDcCommentPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcCommentWritten'),
+      result: providerBitbucketDcCommentWrittenSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcReviewPreview'),
+      preview: providerBitbucketDcReviewPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcReviewWritten'),
+      result: providerBitbucketDcReviewWrittenSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcPullCreationPreview'),
+      preview: providerBitbucketDcCreatePullPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('providerBitbucketDcMergePreview'),
+      preview: providerBitbucketDcMergePreviewSchema,
     })
     .strict(),
   z

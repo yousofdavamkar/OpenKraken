@@ -20,6 +20,7 @@ import { ProviderPolling, pollNumberedPages, useProviderPoll } from './provider-
 type RepositorySelection = {
   provider: ProviderAccount['provider'];
   accountId: string;
+  currentUserId?: string;
   origin: string;
   repository: ProviderPullListOptions['repository'];
 };
@@ -461,8 +462,21 @@ function PullPages({
         <p>Search covers loaded results. Use arrow keys and Enter to open details.</p>
       </section>
       {selected !== undefined ? (
-        target.provider === 'bitbucket' ? (
-          <BitbucketPullDetails key={selected} target={target} number={selected} />
+        target.provider === 'bitbucket' || target.provider === 'bitbucket-dc' ? (
+          <BitbucketPullDetails
+            key={selected}
+            target={target}
+            number={selected}
+            refreshList={() => {
+              setPulls([]);
+              setSelected(undefined);
+              setNext(null);
+              setPage(1);
+              setAttempt((value) => value + 1);
+              setActive(0);
+              scroll.current?.scrollTo(0, 0);
+            }}
+          />
         ) : target.provider === 'gitlab' ? (
           <MergeRequestDetails
             key={selected}
@@ -525,15 +539,13 @@ function PullRequestDialog({ close }: { close: () => void }) {
             {target.origin}/{target.repository.owner}/{target.repository.name}
           </p>
           <div className="dialog-actions">
-            {target.provider !== 'bitbucket' && (
-              <CreatePullRequest
-                target={target}
-                created={() => {
-                  setState('open');
-                  setVersion((value) => value + 1);
-                }}
-              />
-            )}
+            <CreatePullRequest
+              target={target}
+              created={() => {
+                setState('open');
+                setVersion((value) => value + 1);
+              }}
+            />
             <button type="button" onClick={() => setTarget(undefined)}>
               Choose repository
             </button>
@@ -548,17 +560,21 @@ function PullRequestDialog({ close }: { close: () => void }) {
                   const value = event.target.value;
                   if (
                     value === 'open' ||
-                    (target.provider !== 'bitbucket' && value === 'closed') ||
+                    (target.provider !== 'bitbucket' &&
+                      target.provider !== 'bitbucket-dc' &&
+                      value === 'closed') ||
                     value === 'all' ||
                     (target.provider === 'gitlab' && (value === 'merged' || value === 'locked')) ||
                     (target.provider === 'bitbucket' &&
-                      (value === 'merged' || value === 'declined' || value === 'superseded'))
+                      (value === 'merged' || value === 'declined' || value === 'superseded')) ||
+                    (target.provider === 'bitbucket-dc' &&
+                      (value === 'merged' || value === 'declined'))
                   )
                     setState(value);
                 }}
               >
                 <option value="open">Open</option>
-                {target.provider !== 'bitbucket' && (
+                {target.provider !== 'bitbucket' && target.provider !== 'bitbucket-dc' && (
                   <option value="closed">
                     {target.provider === 'gitlab' ? 'Closed' : 'Closed (including merged)'}
                   </option>
@@ -576,6 +592,12 @@ function PullRequestDialog({ close }: { close: () => void }) {
                     <option value="superseded">Superseded</option>
                   </>
                 )}
+                {target.provider === 'bitbucket-dc' && (
+                  <>
+                    <option value="merged">Merged</option>
+                    <option value="declined">Declined</option>
+                  </>
+                )}
                 <option value="all">All</option>
               </select>
             </label>
@@ -591,11 +613,12 @@ function PullRequestDialog({ close }: { close: () => void }) {
       ) : (
         <ProviderRepositoryPicker
           collaboration="pulls"
-          onSelect={(url, accountId, repository, provider) => {
+          onSelect={(url, accountId, repository, provider, currentUserId) => {
             setState('open');
             setTarget({
               provider,
               accountId,
+              ...(currentUserId ? { currentUserId } : {}),
               origin: new URL(url).origin,
               repository: { owner: repository.owner, name: repository.name },
             });

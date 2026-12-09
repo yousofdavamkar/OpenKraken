@@ -10,6 +10,51 @@ import {
   type ProviderBitbucketStatusesOptions,
   providerBitbucketCommentsOptionsSchema,
   type ProviderBitbucketCommentsOptions,
+  providerBitbucketCommentIntentSchema,
+  type ProviderBitbucketCommentIntent,
+  providerWriteBitbucketCommentSchema,
+  type ProviderWriteBitbucketComment,
+  providerBitbucketReviewIntentSchema,
+  type ProviderBitbucketReviewIntent,
+  providerWriteBitbucketReviewSchema,
+  type ProviderWriteBitbucketReview,
+  providerBitbucketCreatePullIntentSchema,
+  type ProviderBitbucketCreatePullIntent,
+  providerBitbucketCreatePullSchema,
+  type ProviderBitbucketCreatePull,
+  providerBitbucketMergeIntentSchema,
+  type ProviderBitbucketMergeIntent,
+  providerBitbucketMergePullSchema,
+  type ProviderBitbucketMergePull,
+  providerBitbucketIssueIntentSchema,
+  type ProviderBitbucketIssueIntent,
+  providerWriteBitbucketIssueSchema,
+  type ProviderWriteBitbucketIssue,
+  type BitbucketStart,
+  providerBitbucketDcRepositoriesOptionsSchema,
+  type ProviderBitbucketDcRepositoriesOptions,
+  providerBitbucketDcFilesOptionsSchema,
+  type ProviderBitbucketDcFilesOptions,
+  providerBitbucketDcDiffOptionsSchema,
+  type ProviderBitbucketDcDiffOptions,
+  providerBitbucketDcCommentsOptionsSchema,
+  type ProviderBitbucketDcCommentsOptions,
+  providerBitbucketDcCommentIntentSchema,
+  type ProviderBitbucketDcCommentIntent,
+  providerWriteBitbucketDcCommentSchema,
+  type ProviderWriteBitbucketDcComment,
+  providerBitbucketDcReviewIntentSchema,
+  type ProviderBitbucketDcReviewIntent,
+  providerWriteBitbucketDcReviewSchema,
+  type ProviderWriteBitbucketDcReview,
+  providerBitbucketDcCreatePullIntentSchema,
+  type ProviderBitbucketDcCreatePullIntent,
+  providerBitbucketDcCreatePullSchema,
+  type ProviderBitbucketDcCreatePull,
+  providerBitbucketDcMergeIntentSchema,
+  type ProviderBitbucketDcMergeIntent,
+  providerBitbucketDcMergePullSchema,
+  type ProviderBitbucketDcMergePull,
 } from '@openkraken/ipc-contract';
 import {
   providerBitbucketDiffOptionsSchema,
@@ -24,6 +69,13 @@ import {
   type ProviderBitbucketRepositoriesOptions,
 } from '@openkraken/ipc-contract';
 import { BitbucketProvider } from './bitbucket-provider.js';
+import {
+  BitbucketFlow,
+  BitbucketOAuth,
+  bitbucketCredentialSchema,
+  type BitbucketCredential,
+} from './bitbucket-oauth.js';
+import { BitbucketDcProvider } from './bitbucket-dc-provider.js';
 import {
   providerGitLabIssueIntentSchema,
   providerWriteGitLabIssueSchema,
@@ -145,6 +197,7 @@ export class ProviderService {
   private manifest: string;
   private device: GitHubDeviceFlow;
   private gitlabFlow: GitLabFlow;
+  private bitbucketFlow: BitbucketFlow;
   constructor(
     private directory: string,
     private vault: ProviderVault,
@@ -154,6 +207,8 @@ export class ProviderService {
     private gitlab = new GitLabProvider(),
     private gitlabOAuth = new GitLabOAuth(),
     private bitbucket = new BitbucketProvider(),
+    private bitbucketOAuth = new BitbucketOAuth(),
+    private bitbucketDc = new BitbucketDcProvider(),
   ) {
     this.manifest = join(directory, 'provider-accounts.json');
     this.gitlabFlow = new GitLabFlow(
@@ -164,6 +219,16 @@ export class ProviderService {
           credential,
         ),
       gitlabOAuth,
+      now,
+    );
+    this.bitbucketFlow = new BitbucketFlow(
+      (credential, signal) =>
+        this.connectCredential(
+          { provider: 'bitbucket', origin: 'https://bitbucket.org', token: credential.accessToken },
+          signal,
+          credential,
+        ),
+      bitbucketOAuth,
       now,
     );
     this.device = new GitHubDeviceFlow(
@@ -178,17 +243,24 @@ export class ProviderService {
     );
   }
   private accountDriver(provider: ProviderAccount['provider']) {
-    return provider === 'bitbucket'
-      ? this.bitbucket
-      : provider === 'gitlab'
-        ? this.gitlab
-        : this.github;
+    return provider === 'bitbucket-dc'
+      ? this.bitbucketDc
+      : provider === 'bitbucket'
+        ? this.bitbucket
+        : provider === 'gitlab'
+          ? this.gitlab
+          : this.github;
   }
   private repositoryDriver(account: ProviderAccount) {
     if (account.provider === 'bitbucket')
       throw new ProviderError(
         'PROVIDER_UNSUPPORTED',
-        'Choose a Bitbucket workspace to browse repositories. Collaboration is not available yet.',
+        'Choose a Bitbucket workspace to browse repositories.',
+      );
+    if (account.provider === 'bitbucket-dc')
+      throw new ProviderError(
+        'PROVIDER_UNSUPPORTED',
+        'This repository action is not available for Bitbucket Data Center.',
       );
     return account.provider === 'gitlab' ? this.gitlab : this.github;
   }
@@ -297,10 +369,23 @@ export class ProviderService {
   gitlabAuthorizationUri(id: string) {
     return this.gitlabFlow.authorizationUri(id);
   }
+  async bitbucketStart(options: BitbucketStart, signal?: AbortSignal) {
+    if (!(await this.vault.available())) throw new ProviderCredentialError('KEYCHAIN_UNAVAILABLE');
+    return this.bitbucketFlow.start(options, signal);
+  }
+  bitbucketPoll(id: string, signal?: AbortSignal) {
+    return this.bitbucketFlow.poll(id, signal);
+  }
+  bitbucketCancel(id?: string) {
+    this.bitbucketFlow.cancel(id);
+  }
+  bitbucketAuthorizationUri(id: string) {
+    return this.bitbucketFlow.authorizationUri(id);
+  }
   private connectCredential(
     input: ProviderConnect,
     signal?: AbortSignal,
-    credential?: GitHubCredential | GitLabCredential,
+    credential?: GitHubCredential | GitLabCredential | BitbucketCredential,
   ) {
     return this.run(async () => {
       const options = providerConnectSchema.parse(input);
@@ -322,7 +407,10 @@ export class ProviderService {
         id: idFor(fields),
         ...(credential
           ? {
-              authentication: options.provider === 'gitlab' ? 'pkce' : 'device',
+              authentication:
+                options.provider === 'gitlab' || options.provider === 'bitbucket'
+                  ? 'pkce'
+                  : 'device',
               expiresAt: credential.expiresAt,
             }
           : {}),
@@ -372,7 +460,7 @@ export class ProviderService {
     accountId: string,
     kind: string,
     action: () => Promise<T>,
-    provider?: 'github' | 'gitlab',
+    provider?: ProviderAccount['provider'],
   ) {
     return this.run(async () => {
       if (
@@ -380,7 +468,10 @@ export class ProviderService {
           (account) =>
             account.id === accountId &&
             (!provider || account.provider === provider) &&
-            (account.provider === 'github' || account.provider === 'gitlab'),
+            (account.provider === 'github' ||
+              account.provider === 'gitlab' ||
+              account.provider === 'bitbucket' ||
+              account.provider === 'bitbucket-dc'),
         )
       )
         throw new ProviderError('PROVIDER_ACCOUNT', `This ${kind} account is no longer connected.`);
@@ -489,7 +580,31 @@ export class ProviderService {
     return this.run(async () => {
       providerRepositoryPageNumberSchema.parse(page);
       const { account, token } = await this.authorize(id, signal);
+      if (account.provider === 'bitbucket-dc')
+        return this.bitbucketDc.repositories(account.origin, token, page, signal);
       return this.repositoryDriver(account).repositories(account.origin, token, page, signal);
+    });
+  }
+  bitbucketDcProjects(id: string, page: number, signal?: AbortSignal) {
+    return this.run(async () => {
+      providerRepositoryPageNumberSchema.parse(page);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.projects(account.origin, token, page, signal);
+    });
+  }
+  bitbucketDcRepositories(
+    id: string,
+    input: ProviderBitbucketDcRepositoriesOptions,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerBitbucketDcRepositoriesOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.projectRepositories(account.origin, token, options, signal);
     });
   }
   pullTemplates(id: string, input: ProviderPullTemplatesOptions, signal?: AbortSignal) {
@@ -607,6 +722,346 @@ export class ProviderService {
       if (account.provider !== 'bitbucket')
         throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
       return this.bitbucket.pullRequest(account.origin, token, options, signal);
+    });
+  }
+  previewBitbucketComment(id: string, input: ProviderBitbucketCommentIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketCommentIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.previewCommentAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  writeBitbucketComment(id: string, input: ProviderWriteBitbucketComment, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerWriteBitbucketCommentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.writeCommentAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketReview(id: string, input: ProviderBitbucketReviewIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketReviewIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.previewReview(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  writeBitbucketReview(id: string, input: ProviderWriteBitbucketReview, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerWriteBitbucketReviewSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.writeReview(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketPull(id: string, input: ProviderBitbucketCreatePullIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketCreatePullIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.previewCreatePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  createBitbucketPull(id: string, input: ProviderBitbucketCreatePull, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketCreatePullSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.createPull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketMerge(id: string, input: ProviderBitbucketMergeIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketMergeIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.previewMerge(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  mergeBitbucketPull(id: string, input: ProviderBitbucketMergePull, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketMergePullSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.mergePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketIssueAction(
+    id: string,
+    input: ProviderBitbucketIssueIntent,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerBitbucketIssueIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.previewIssueAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  writeBitbucketIssue(id: string, input: ProviderWriteBitbucketIssue, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerWriteBitbucketIssueSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Cloud account.');
+      return this.bitbucket.writeIssue(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  bitbucketDcPullRequest(id: string, input: ProviderPullOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerPullOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.pullRequest(account.origin, token, options, signal);
+    });
+  }
+  bitbucketDcPullFiles(id: string, input: ProviderBitbucketDcFilesOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketDcFilesOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.pullFiles(account.origin, token, options, signal);
+    });
+  }
+  bitbucketDcPullDiff(id: string, input: ProviderBitbucketDcDiffOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketDcDiffOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.pullDiff(account.origin, token, options, signal);
+    });
+  }
+  bitbucketDcPullComments(
+    id: string,
+    input: ProviderBitbucketDcCommentsOptions,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerBitbucketDcCommentsOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.pullComments(account.origin, token, options, signal);
+    });
+  }
+  bitbucketDcPullMergeability(id: string, input: ProviderPullOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerPullOptionsSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.pullMergeability(account.origin, token, options, signal);
+    });
+  }
+  previewBitbucketDcComment(
+    id: string,
+    input: ProviderBitbucketDcCommentIntent,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerBitbucketDcCommentIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.previewCommentAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  writeBitbucketDcComment(
+    id: string,
+    input: ProviderWriteBitbucketDcComment,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerWriteBitbucketDcCommentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.writeCommentAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketDcReview(
+    id: string,
+    input: ProviderBitbucketDcReviewIntent,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerBitbucketDcReviewIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.previewReview(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  writeBitbucketDcReview(id: string, input: ProviderWriteBitbucketDcReview, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerWriteBitbucketDcReviewSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.writeReview(
+        account.origin,
+        token,
+        account.providerUserId,
+        account.login,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketDcPull(
+    id: string,
+    input: ProviderBitbucketDcCreatePullIntent,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerBitbucketDcCreatePullIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.previewCreatePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  createBitbucketDcPull(id: string, input: ProviderBitbucketDcCreatePull, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketDcCreatePullSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.createPull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewBitbucketDcMerge(id: string, input: ProviderBitbucketDcMergeIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketDcMergeIntentSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.previewMerge(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  mergeBitbucketDcPull(id: string, input: ProviderBitbucketDcMergePull, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerBitbucketDcMergePullSchema.parse(input);
+      const { account, token } = await this.authorize(id, signal);
+      if (account.provider !== 'bitbucket-dc')
+        throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
+      return this.bitbucketDc.mergePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
     });
   }
   pullRequest(id: string, input: ProviderPullOptions, signal?: AbortSignal) {
@@ -912,6 +1367,8 @@ export class ProviderService {
     return this.run(async () => {
       const options = providerIssueListOptionsSchema.parse(input);
       const { account, token } = await this.authorize(id, signal);
+      if (account.provider === 'bitbucket')
+        return this.bitbucket.issues(account.origin, token, options, signal);
       return this.repositoryDriver(account).issues(account.origin, token, options, signal);
     });
   }
@@ -919,6 +1376,8 @@ export class ProviderService {
     return this.run(async () => {
       const options = providerIssueOptionsSchema.parse(input);
       const { account, token } = await this.authorize(id, signal);
+      if (account.provider === 'bitbucket')
+        return this.bitbucket.issue(account.origin, token, options, signal);
       return this.repositoryDriver(account).issue(account.origin, token, options, signal);
     });
   }
@@ -926,6 +1385,8 @@ export class ProviderService {
     return this.run(async () => {
       const options = providerIssueCommentsOptionsSchema.parse(input);
       const { account, token } = await this.authorize(id, signal);
+      if (account.provider === 'bitbucket')
+        return this.bitbucket.issueComments(account.origin, token, options, signal);
       return this.repositoryDriver(account).issueComments(account.origin, token, options, signal);
     });
   }
@@ -1005,7 +1466,14 @@ export class ProviderService {
           'Choose a canonical HTTPS repository URL for this provider account.',
         );
       const { account, token } = await this.authorize(id, signal, new URL(parsed.data).origin);
-      if (account.provider !== 'gitlab' && new URL(parsed.data).pathname.split('/').length !== 3)
+      const parts = new URL(parsed.data).pathname.split('/');
+      if (account.provider === 'bitbucket-dc') {
+        if (parts.length !== 4 || parts[1] !== 'scm')
+          throw new ProviderError(
+            'PROVIDER_CLONE_URL',
+            'Choose a canonical Bitbucket Data Center HTTPS URL (/scm/PROJECT/repo.git).',
+          );
+      } else if (account.provider !== 'gitlab' && parts.length !== 3)
         throw new ProviderError(
           'PROVIDER_CLONE_URL',
           'Choose a repository URL with one workspace or owner and repository name.',
@@ -1014,7 +1482,9 @@ export class ProviderService {
         url: parsed.data,
         username:
           account.provider === 'bitbucket'
-            ? 'x-bitbucket-api-token-auth'
+            ? account.authentication === 'pkce'
+              ? 'x-token-auth'
+              : 'x-bitbucket-api-token-auth'
             : account.authentication === 'pkce'
               ? 'oauth2'
               : account.login,
@@ -1042,7 +1512,11 @@ export class ProviderService {
     let rotated = false;
     if (credential?.expiresAt !== undefined && credential.expiresAt <= this.now() + 60000) {
       this.accountDriver(account.provider).clearReadCache();
-      if ('redirectUri' in credential) {
+      if ('provider' in credential && credential.provider === 'bitbucket') {
+        credential = await this.bitbucketOAuth.refresh(credential, signal);
+        // Bitbucket rotates refresh tokens immediately. Preserve the replacement before identity check.
+        await this.vault.write(scope(account), JSON.stringify(credential));
+      } else if ('redirectUri' in credential) {
         credential = await this.gitlabOAuth.refresh(account.origin, credential, signal);
         // GitLab invalidates the old refresh token immediately. Preserve the replacement
         // before another network read so an interrupted identity check is recoverable.
@@ -1076,11 +1550,15 @@ export class ProviderService {
   private async storedCredential(account: ProviderAccount) {
     const saved = await this.vault.read(scope(account));
     if (!saved) throw new ProviderCredentialError('CREDENTIAL_INVALID');
-    let credential: GitHubCredential | GitLabCredential | undefined;
+    let credential: GitHubCredential | GitLabCredential | BitbucketCredential | undefined;
     if (account.authentication) {
       try {
         credential = (
-          account.authentication === 'pkce' ? gitlabCredentialSchema : githubCredentialSchema
+          account.authentication === 'pkce'
+            ? account.provider === 'bitbucket'
+              ? bitbucketCredentialSchema
+              : gitlabCredentialSchema
+            : githubCredentialSchema
         ).parse(JSON.parse(saved));
       } catch {
         throw new ProviderCredentialError('CREDENTIAL_INVALID');

@@ -1,13 +1,16 @@
 import { ProviderDraftEncryptionUnavailable, usePullDraft } from './review-draft.js';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
+  providerBitbucketCreatePullIntentSchema,
   providerCreatePullSchema,
-  type PullDraft,
-  type ProviderPullSource,
-  type ProviderPullRevision,
-  type ProviderPullSummary,
-  type ProviderMergeCreationPreview,
   type ProviderAccount,
+  type ProviderBitbucketCreatePullPreview,
+  type ProviderBitbucketDcCreatePullPreview,
+  type ProviderMergeCreationPreview,
+  type ProviderPullRevision,
+  type ProviderPullSource,
+  type ProviderPullSummary,
+  type PullDraft,
   type Request as BridgeRequest,
 } from '@openkraken/ipc-contract';
 type Target = {
@@ -32,6 +35,9 @@ export function PullCreationDialog({
   created?: () => void;
 }) {
   const gitlab = target.provider === 'gitlab';
+  const bitbucket = target.provider === 'bitbucket';
+  const bitbucketDc = target.provider === 'bitbucket-dc';
+  const isBitbucket = bitbucket || bitbucketDc;
   const noun = gitlab ? 'merge' : 'pull';
   const abbreviation = gitlab ? 'MR' : 'PR';
   const prefix = gitlab ? '!' : '#';
@@ -48,13 +54,20 @@ export function PullCreationDialog({
     body: '',
     draft: false,
     maintainerCanModify: false,
+    ...(isBitbucket ? { closeSourceBranch: false } : {}),
   });
-  const { owner, repo, head, base, title, body, draft, maintainerCanModify } = fields;
+  const { owner, repo, head, base, title, body, draft, maintainerCanModify, closeSourceBranch } =
+    fields;
   const [recovered, setRecovered] = useState(false);
   const [unprotected, setUnprotected] = useState(false);
   const [closeFailed, setCloseFailed] = useState(false);
   const [discard, setDiscard] = useState(false);
-  const [revision, setRevision] = useState<ProviderPullRevision | ProviderMergeCreationPreview>();
+  const [revision, setRevision] = useState<
+    | ProviderPullRevision
+    | ProviderMergeCreationPreview
+    | ProviderBitbucketCreatePullPreview
+    | ProviderBitbucketDcCreatePullPreview
+  >();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [result, setResult] = useState<ProviderPullSummary>();
@@ -116,7 +129,7 @@ export function PullCreationDialog({
     };
   }, []);
   useEffect(() => {
-    if (!storage.ready || (recovered && templateAttempt === 0)) {
+    if (!storage.ready || isBitbucket || (recovered && templateAttempt === 0)) {
       setLoadingTemplates(false);
       return;
     }
@@ -163,11 +176,27 @@ export function PullCreationDialog({
       alive = false;
       void window.openkraken.cancel(id);
     };
-  }, [target.accountId, target.repository, templateAttempt, gitlab, storage.ready, recovered]);
+  }, [
+    target.accountId,
+    target.repository,
+    templateAttempt,
+    gitlab,
+    isBitbucket,
+    storage.ready,
+    recovered,
+  ]);
   const source = { repository: target.repository, source: { owner, name: repo }, head, base };
-  const valid = providerCreatePullSchema
-    .omit({ revision: true })
-    .safeParse({ ...source, title, body, draft, maintainerCanModify }).success;
+  const valid = isBitbucket
+    ? providerBitbucketCreatePullIntentSchema.safeParse({
+        ...source,
+        title,
+        body,
+        closeSourceBranch: !!closeSourceBranch,
+        draft,
+      }).success
+    : providerCreatePullSchema
+        .omit({ revision: true })
+        .safeParse({ ...source, title, body, draft, maintainerCanModify }).success;
   const locked = busy || !!revision || !!result || !storage.ready;
   const leave = () => {
     if (busy || !storage.ready) return;
@@ -188,10 +217,37 @@ export function PullCreationDialog({
               method: 'providerPreviewMergeCreation',
               options: { ...source, title, body, draft, maintainerCanModify },
             }
-          : { method: 'providerPreviewPull', options: source }),
+          : bitbucket
+            ? {
+                method: 'providerPreviewBitbucketPull',
+                options: {
+                  ...source,
+                  title,
+                  body,
+                  closeSourceBranch: !!closeSourceBranch,
+                  draft,
+                },
+              }
+            : bitbucketDc
+              ? {
+                  method: 'providerPreviewBitbucketDcPull',
+                  options: {
+                    ...source,
+                    title,
+                    body,
+                    closeSourceBranch: !!closeSourceBranch,
+                    draft,
+                  },
+                }
+              : { method: 'providerPreviewPull', options: source }),
       });
       if (response.kind === 'providerPullCreationPreview') setRevision(response.revision);
-      else if (response.kind === 'providerMergeCreationPreview') setRevision(response.preview);
+      else if (
+        response.kind === 'providerMergeCreationPreview' ||
+        response.kind === 'providerBitbucketPullCreationPreview' ||
+        response.kind === 'providerBitbucketDcPullCreationPreview'
+      )
+        setRevision(response.preview);
       else if (response.kind === 'error') setError(response.message);
       else if (response.kind === 'cancelled') setError('Preview cancelled.');
     } catch {
@@ -239,13 +295,41 @@ export function PullCreationDialog({
         id: crypto.randomUUID(),
         accountId: target.accountId,
         ...('revision' in revision
-          ? {
-              method: 'providerCreateMergeRequest',
-              options: {
-                intent: { ...source, title, body, draft, maintainerCanModify },
-                revision: revision.revision,
-              },
-            }
+          ? gitlab
+            ? {
+                method: 'providerCreateMergeRequest',
+                options: {
+                  intent: { ...source, title, body, draft, maintainerCanModify },
+                  revision: revision.revision,
+                },
+              }
+            : bitbucket
+              ? {
+                  method: 'providerCreateBitbucketPull',
+                  options: {
+                    intent: {
+                      ...source,
+                      title,
+                      body,
+                      closeSourceBranch: !!closeSourceBranch,
+                      draft,
+                    },
+                    revision: revision.revision,
+                  },
+                }
+              : {
+                  method: 'providerCreateBitbucketDcPull',
+                  options: {
+                    intent: {
+                      ...source,
+                      title,
+                      body,
+                      closeSourceBranch: !!closeSourceBranch,
+                      draft,
+                    },
+                    revision: revision.revision,
+                  },
+                }
           : {
               method: 'providerCreatePull',
               options: { ...source, revision, title, body, draft, maintainerCanModify },
@@ -473,19 +557,33 @@ export function PullCreationDialog({
           />
           Create as draft
         </label>
-        <label>
-          <input
-            type="checkbox"
-            disabled={uncertain}
-            checked={maintainerCanModify}
-            onChange={(event) => {
-              edit({ maintainerCanModify: event.target.checked });
-            }}
-          />
-          Allow maintainers to edit the source branch
-        </label>
+        {isBitbucket ? (
+          <label>
+            <input
+              type="checkbox"
+              disabled={uncertain}
+              checked={!!closeSourceBranch}
+              onChange={(event) => {
+                edit({ closeSourceBranch: event.target.checked });
+              }}
+            />
+            Close source branch after merge
+          </label>
+        ) : (
+          <label>
+            <input
+              type="checkbox"
+              disabled={uncertain}
+              checked={maintainerCanModify}
+              onChange={(event) => {
+                edit({ maintainerCanModify: event.target.checked });
+              }}
+            />
+            Allow maintainers to edit the source branch
+          </label>
+        )}
       </fieldset>
-      {!result && !uncertain && !revision && (
+      {!isBitbucket && !result && !uncertain && !revision && (
         <section aria-label={gitlab ? 'Merge-request templates' : 'Pull-request templates'}>
           {recovered && !templates && !loadingTemplates && !templateError && (
             <button disabled={busy} onClick={() => setTemplateAttempt((n) => n + 1)}>
@@ -581,8 +679,10 @@ export function PullCreationDialog({
             Target commit: <code>{revision.base}</code>
           </p>
           <p>
-            {draft ? `Draft ${noun} request` : 'Ready for review'} · Maintainer edits{' '}
-            {maintainerCanModify ? 'allowed' : 'not allowed'}
+            {draft ? `Draft ${noun} request` : 'Ready for review'} ·{' '}
+            {isBitbucket
+              ? `Close source branch ${closeSourceBranch ? 'enabled' : 'disabled'}`
+              : `Maintainer edits ${maintainerCanModify ? 'allowed' : 'not allowed'}`}
           </p>
           <pre>{body || 'No description.'}</pre>
           <p>

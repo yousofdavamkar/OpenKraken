@@ -220,9 +220,9 @@ test('Bitbucket pull requests page, search, preserve native details and refresh 
     await page.getByRole('option', { name: 'Select team/project', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Browse pull requests' });
     await expect(dialog.getByRole('status')).toContainText('100 pull requests loaded');
-    await expect(dialog.getByRole('button', { name: 'New pull request', exact: true })).toHaveCount(
-      0,
-    );
+    await expect(
+      dialog.getByRole('button', { name: 'New pull request', exact: true }),
+    ).toBeVisible();
     const list = dialog.getByRole('listbox', { name: 'Pull requests', exact: true });
     expect(await list.getByRole('option').count()).toBeLessThan(20);
     await list.focus();

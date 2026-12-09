@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { commitDraftRevisionSchema } from './commit-drafts.js';
-import { providerMergeMethodSchema, providerPullOptionsSchema } from './providers.js';
+import {
+  providerBitbucketMergeStrategySchema,
+  providerMergeMethodSchema,
+  providerPullOptionsSchema,
+} from './providers.js';
 
 const account = z.object({ accountId: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export const mergeDraftScopeSchema = providerPullOptionsSchema.extend(account.shape);
@@ -24,6 +28,26 @@ export const mergeDraftSchema = z.discriminatedUnion('provider', [
       defaults: z.boolean(),
       mergeMessage: message,
       squashMessage: message,
+      uncertain: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      provider: z.literal('bitbucket'),
+      strategy: providerBitbucketMergeStrategySchema,
+      closeSourceBranch: z.boolean(),
+      defaults: z.boolean(),
+      message,
+      uncertain: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      provider: z.literal('bitbucket-dc'),
+      strategy: providerBitbucketMergeStrategySchema,
+      closeSourceBranch: z.boolean(),
+      defaults: z.boolean(),
+      message,
       uncertain: z.boolean(),
     })
     .strict(),

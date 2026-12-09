@@ -30,6 +30,8 @@ import { AppSettings } from './app-settings.js';
 import { RepositoryTabStore } from './repository-tabs.js';
 import type { CrashReports } from './crash-reports.js';
 import { BitbucketProvider } from './bitbucket-provider.js';
+import { BitbucketOAuth } from './bitbucket-oauth.js';
+import { BitbucketDcProvider } from './bitbucket-dc-provider.js';
 import {
   app,
   BrowserWindow,
@@ -212,6 +214,8 @@ function getProviders() {
     new GitLabProvider(fetchProvider),
     new GitLabOAuth(fetchProvider),
     new BitbucketProvider(fetchProvider),
+    new BitbucketOAuth(fetchProvider),
+    new BitbucketDcProvider(fetchProvider),
   ));
 }
 function startService() {
@@ -413,6 +417,7 @@ function createWindow(checkEntry = false) {
     for (const controller of providerRequests.values()) controller.abort();
     providers?.deviceCancel();
     providers?.gitlabCancel();
+    providers?.bitbucketCancel();
   };
   window.webContents.on('render-process-gone', cancelProviderSignIn);
   window.webContents.on('preload-error', () => rendererFailure('unhandled-exception'));
@@ -485,6 +490,7 @@ function createWindow(checkEntry = false) {
     for (const controller of providerRequests.values()) controller.abort();
     providers?.deviceCancel();
     providers?.gitlabCancel();
+    providers?.bitbucketCancel();
   });
   const opening = window;
   return opening
@@ -1160,6 +1166,35 @@ export function startDesktop(
           request.method === 'providerPullRequests' ||
           request.method === 'providerPullRequest' ||
           request.method === 'providerBitbucketPullRequest' ||
+          request.method === 'providerBitbucketCommentPreview' ||
+          request.method === 'providerWriteBitbucketComment' ||
+          request.method === 'providerBitbucketReviewPreview' ||
+          request.method === 'providerWriteBitbucketReview' ||
+          request.method === 'providerPreviewBitbucketPull' ||
+          request.method === 'providerCreateBitbucketPull' ||
+          request.method === 'providerBitbucketMergePreview' ||
+          request.method === 'providerMergeBitbucketPull' ||
+          request.method === 'providerBitbucketIssueActionPreview' ||
+          request.method === 'providerWriteBitbucketIssue' ||
+          request.method === 'providerBitbucketStart' ||
+          request.method === 'providerBitbucketPoll' ||
+          request.method === 'providerBitbucketOpen' ||
+          request.method === 'providerBitbucketCancel' ||
+          request.method === 'providerBitbucketDcProjects' ||
+          request.method === 'providerBitbucketDcRepositories' ||
+          request.method === 'providerBitbucketDcPullRequest' ||
+          request.method === 'providerBitbucketDcPullFiles' ||
+          request.method === 'providerBitbucketDcPullDiff' ||
+          request.method === 'providerBitbucketDcPullComments' ||
+          request.method === 'providerBitbucketDcPullMergeability' ||
+          request.method === 'providerBitbucketDcCommentPreview' ||
+          request.method === 'providerWriteBitbucketDcComment' ||
+          request.method === 'providerBitbucketDcReviewPreview' ||
+          request.method === 'providerWriteBitbucketDcReview' ||
+          request.method === 'providerPreviewBitbucketDcPull' ||
+          request.method === 'providerCreateBitbucketDcPull' ||
+          request.method === 'providerBitbucketDcMergePreview' ||
+          request.method === 'providerMergeBitbucketDcPull' ||
           request.method === 'providerBitbucketPullMergeability' ||
           request.method === 'providerBitbucketPullStatuses' ||
           request.method === 'providerBitbucketPullComments' ||
@@ -1493,6 +1528,248 @@ export function startDesktop(
             return resultSchema.parse({
               kind: 'providerBitbucketPullRequest',
               pullRequest: await providers.bitbucketPullRequest(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketCommentPreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketCommentPreview',
+              preview: await providers.previewBitbucketComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerWriteBitbucketComment')
+            return resultSchema.parse({
+              kind: 'providerBitbucketCommentWritten',
+              result: await providers.writeBitbucketComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketReviewPreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketReviewPreview',
+              preview: await providers.previewBitbucketReview(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerWriteBitbucketReview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketReviewWritten',
+              result: await providers.writeBitbucketReview(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerPreviewBitbucketPull')
+            return resultSchema.parse({
+              kind: 'providerBitbucketPullCreationPreview',
+              preview: await providers.previewBitbucketPull(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerCreateBitbucketPull')
+            return resultSchema.parse({
+              kind: 'providerPullCreated',
+              pullRequest: await providers.createBitbucketPull(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketMergePreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketMergePreview',
+              preview: await providers.previewBitbucketMerge(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerMergeBitbucketPull')
+            return resultSchema.parse({
+              kind: 'providerBitbucketMerged',
+              result: await providers.mergeBitbucketPull(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketIssueActionPreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketIssueActionPreview',
+              preview: await providers.previewBitbucketIssueAction(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerWriteBitbucketIssue')
+            return resultSchema.parse({
+              kind: 'providerIssueWritten',
+              result: await providers.writeBitbucketIssue(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketStart')
+            return resultSchema.parse({
+              kind: 'providerBitbucket',
+              challenge: await providers.bitbucketStart(request.options, controller.signal),
+            });
+          if (request.method === 'providerBitbucketPoll')
+            return resultSchema.parse(
+              await providers.bitbucketPoll(request.challengeId, controller.signal),
+            );
+          if (request.method === 'providerBitbucketOpen') {
+            await shell.openExternal(providers.bitbucketAuthorizationUri(request.challengeId));
+            return { kind: 'providerBitbucketOpened' };
+          }
+          if (request.method === 'providerBitbucketCancel') {
+            providers.bitbucketCancel(request.challengeId);
+            return { kind: 'cancelled' };
+          }
+          if (request.method === 'providerBitbucketDcProjects')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcProjects',
+              page: await providers.bitbucketDcProjects(
+                request.accountId,
+                request.page,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcRepositories')
+            return resultSchema.parse({
+              kind: 'providerRepositories',
+              page: await providers.bitbucketDcRepositories(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcPullRequest')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcPullRequest',
+              pullRequest: await providers.bitbucketDcPullRequest(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcPullFiles')
+            return resultSchema.parse({
+              kind: 'providerBitbucketPullFiles',
+              page: await providers.bitbucketDcPullFiles(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcPullDiff')
+            return resultSchema.parse({
+              kind: 'providerBitbucketPullDiff',
+              diff: await providers.bitbucketDcPullDiff(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcPullComments')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcPullComments',
+              page: await providers.bitbucketDcPullComments(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcPullMergeability')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcPullMergeability',
+              mergeability: await providers.bitbucketDcPullMergeability(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcCommentPreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcCommentPreview',
+              preview: await providers.previewBitbucketDcComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerWriteBitbucketDcComment')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcCommentWritten',
+              result: await providers.writeBitbucketDcComment(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcReviewPreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcReviewPreview',
+              preview: await providers.previewBitbucketDcReview(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerWriteBitbucketDcReview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcReviewWritten',
+              result: await providers.writeBitbucketDcReview(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerPreviewBitbucketDcPull')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcPullCreationPreview',
+              preview: await providers.previewBitbucketDcPull(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerCreateBitbucketDcPull')
+            return resultSchema.parse({
+              kind: 'providerPullCreated',
+              pullRequest: await providers.createBitbucketDcPull(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerBitbucketDcMergePreview')
+            return resultSchema.parse({
+              kind: 'providerBitbucketDcMergePreview',
+              preview: await providers.previewBitbucketDcMerge(
+                request.accountId,
+                request.options,
+                controller.signal,
+              ),
+            });
+          if (request.method === 'providerMergeBitbucketDcPull')
+            return resultSchema.parse({
+              kind: 'providerBitbucketMerged',
+              result: await providers.mergeBitbucketDcPull(
                 request.accountId,
                 request.options,
                 controller.signal,
@@ -1862,6 +2139,35 @@ export function startDesktop(
           request.method === 'providerPullRequests' ||
           request.method === 'providerPullRequest' ||
           request.method === 'providerBitbucketPullRequest' ||
+          request.method === 'providerBitbucketCommentPreview' ||
+          request.method === 'providerWriteBitbucketComment' ||
+          request.method === 'providerBitbucketReviewPreview' ||
+          request.method === 'providerWriteBitbucketReview' ||
+          request.method === 'providerPreviewBitbucketPull' ||
+          request.method === 'providerCreateBitbucketPull' ||
+          request.method === 'providerBitbucketMergePreview' ||
+          request.method === 'providerMergeBitbucketPull' ||
+          request.method === 'providerBitbucketIssueActionPreview' ||
+          request.method === 'providerWriteBitbucketIssue' ||
+          request.method === 'providerBitbucketStart' ||
+          request.method === 'providerBitbucketPoll' ||
+          request.method === 'providerBitbucketOpen' ||
+          request.method === 'providerBitbucketCancel' ||
+          request.method === 'providerBitbucketDcProjects' ||
+          request.method === 'providerBitbucketDcRepositories' ||
+          request.method === 'providerBitbucketDcPullRequest' ||
+          request.method === 'providerBitbucketDcPullFiles' ||
+          request.method === 'providerBitbucketDcPullDiff' ||
+          request.method === 'providerBitbucketDcPullComments' ||
+          request.method === 'providerBitbucketDcPullMergeability' ||
+          request.method === 'providerBitbucketDcCommentPreview' ||
+          request.method === 'providerWriteBitbucketDcComment' ||
+          request.method === 'providerBitbucketDcReviewPreview' ||
+          request.method === 'providerWriteBitbucketDcReview' ||
+          request.method === 'providerPreviewBitbucketDcPull' ||
+          request.method === 'providerCreateBitbucketDcPull' ||
+          request.method === 'providerBitbucketDcMergePreview' ||
+          request.method === 'providerMergeBitbucketDcPull' ||
           request.method === 'providerBitbucketPullMergeability' ||
           request.method === 'providerBitbucketPullStatuses' ||
           request.method === 'providerBitbucketPullComments' ||
@@ -2104,6 +2410,7 @@ export function startDesktop(
     avatars?.close();
     providers?.deviceCancel();
     providers?.gitlabCancel();
+    providers?.bitbucketCancel();
     for (const controller of providerRequests.values()) controller.abort();
     if (
       !service &&

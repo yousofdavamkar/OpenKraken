@@ -4,18 +4,51 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { EditorState } from '@codemirror/state';
 import { Decoration, EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap } from '@codemirror/commands';
-import type {
-  ProviderBitbucketFilesOptions,
-  ProviderBitbucketFile,
-  ProviderBitbucketDiff,
+import {
+  bitbucketPatchLines,
+  type ProviderBitbucketDcFilesOptions,
+  type ProviderBitbucketDiff,
+  type ProviderBitbucketFile,
+  type ProviderBitbucketFilesOptions,
+  type ProviderBitbucketInlineTarget,
 } from '@openkraken/ipc-contract';
+import {
+  BitbucketCommentActionDialog,
+  type BitbucketCommentActionIntent,
+} from './bitbucket-comment-actions.js';
 import { pollNumberedPages, useProviderPoll } from './provider-polling.js';
 
-type Context = { accountId: string; options: Omit<ProviderBitbucketFilesOptions, 'page'> };
-function Patch({ text }: { text: string }) {
+type Context =
+  | {
+      provider?: 'bitbucket';
+      accountId: string;
+      options: Omit<ProviderBitbucketFilesOptions, 'page'>;
+    }
+  | {
+      provider: 'bitbucket-dc';
+      accountId: string;
+      options: Omit<ProviderBitbucketDcFilesOptions, 'page'>;
+    };
+type PatchLine = { oldLine: number | null; newLine: number | null; row: number };
+function Patch({
+  text,
+  path,
+  commentable,
+  onComment,
+}: {
+  text: string;
+  path: string;
+  commentable: boolean;
+  onComment: (target: ProviderBitbucketInlineTarget) => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<PatchLine>();
+  const [rangeStart, setRangeStart] = useState<PatchLine>();
   useEffect(() => {
     if (!host.current) return;
+    setAnchor(undefined);
+    setRangeStart(undefined);
+    const anchors = bitbucketPatchLines(text);
     const doc = EditorState.create({ doc: text }).doc;
     const lines = [];
     for (let i = 1; i <= doc.lines; i++) {
@@ -34,6 +67,15 @@ function Patch({ text }: { text: string }) {
       state: EditorState.create({
         doc: text,
         extensions: [
+          EditorView.updateListener.of((update) => {
+            if (update.selectionSet) {
+              const row = update.state.doc.lineAt(update.state.selection.main.head).number;
+              const match = anchors.get(row);
+              setAnchor(
+                match ? { oldLine: match.oldLine, newLine: match.newLine, row } : undefined,
+              );
+            }
+          }),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ 'aria-label': 'Bitbucket patch', tabindex: '0' }),
@@ -46,17 +88,83 @@ function Patch({ text }: { text: string }) {
     });
     return () => view.destroy();
   }, [text]);
-  return <div ref={host} className="pr-patch" />;
+  const validRange =
+    rangeStart &&
+    anchor &&
+    rangeStart.row <= anchor.row &&
+    ((anchor.oldLine !== null &&
+      rangeStart.oldLine !== null &&
+      rangeStart.oldLine <= anchor.oldLine) ||
+      (anchor.newLine !== null &&
+        rangeStart.newLine !== null &&
+        rangeStart.newLine <= anchor.newLine));
+  return (
+    <>
+      <div ref={host} className="pr-patch" />
+      {commentable &&
+        (anchor ? (
+          <div className="dialog-actions">
+            <span>
+              Selected {anchor.oldLine !== null && `old line ${anchor.oldLine}`}
+              {anchor.oldLine !== null && anchor.newLine !== null && ' · '}
+              {anchor.newLine !== null && `new line ${anchor.newLine}`}
+              {validRange && rangeStart
+                ? ` (range from ${rangeStart.newLine ?? rangeStart.oldLine})`
+                : ''}
+            </span>
+            <button type="button" onClick={() => setRangeStart(anchor)}>
+              Set range start
+            </button>
+            {rangeStart && (
+              <button type="button" onClick={() => setRangeStart(undefined)}>
+                Clear range start
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onComment({
+                  path,
+                  oldLine: anchor.oldLine,
+                  newLine: anchor.newLine,
+                  ...(validRange &&
+                  rangeStart &&
+                  anchor.oldLine !== null &&
+                  rangeStart.oldLine !== null &&
+                  rangeStart.oldLine <= anchor.oldLine
+                    ? { oldStart: rangeStart.oldLine }
+                    : {}),
+                  ...(validRange &&
+                  rangeStart &&
+                  anchor.newLine !== null &&
+                  rangeStart.newLine !== null &&
+                  rangeStart.newLine <= anchor.newLine
+                    ? { newStart: rangeStart.newLine }
+                    : {}),
+                })
+              }
+            >
+              Comment on selected line
+            </button>
+          </div>
+        ) : (
+          <p>Select a line in a complete diff hunk to add an inline comment.</p>
+        ))}
+    </>
+  );
 }
 function FileDiff({
   context,
   file,
   onStale,
+  onComment,
 }: {
   context: Context;
   file: { path: string; page: number };
   onStale: () => void;
+  onComment: (target: ProviderBitbucketInlineTarget, page: number) => void;
 }) {
+  const dc = context.provider === 'bitbucket-dc';
   const [diff, setDiff] = useState<ProviderBitbucketDiff>();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(true);
@@ -70,12 +178,21 @@ function FileDiff({
     setDiff(undefined);
     setError('');
     void window.openkraken
-      .request({
-        id,
-        method: 'providerBitbucketPullDiff',
-        accountId: context.accountId,
-        options: { ...context.options, ...file },
-      })
+      .request(
+        dc
+          ? {
+              id,
+              method: 'providerBitbucketDcPullDiff',
+              accountId: context.accountId,
+              options: { ...context.options, ...file },
+            }
+          : {
+              id,
+              method: 'providerBitbucketPullDiff',
+              accountId: context.accountId,
+              options: { ...context.options, ...file },
+            },
+      )
       .then((result) => {
         if (!alive) return;
         if (result.kind === 'providerBitbucketPullDiff') setDiff(result.diff);
@@ -94,16 +211,24 @@ function FileDiff({
       alive = false;
       void window.openkraken.cancel(id);
     };
-  }, [context, file, attempt]);
+  }, [context, dc, file, attempt]);
   useProviderPoll(
     pending,
     `${file.path}/${file.page}/${attempt}`,
     async (read) => {
-      const result = await read({
-        method: 'providerBitbucketPullDiff',
-        accountId: context.accountId,
-        options: { ...context.options, ...file },
-      });
+      const result = await read(
+        dc
+          ? {
+              method: 'providerBitbucketDcPullDiff',
+              accountId: context.accountId,
+              options: { ...context.options, ...file },
+            }
+          : {
+              method: 'providerBitbucketPullDiff',
+              accountId: context.accountId,
+              options: { ...context.options, ...file },
+            },
+      );
       if (result.kind !== 'providerBitbucketPullDiff')
         throw new Error('The file diff could not be refreshed.');
       return {
@@ -123,7 +248,12 @@ function FileDiff({
       {diff && (
         <>
           {diff.text ? (
-            <Patch text={diff.text} />
+            <Patch
+              text={diff.text}
+              path={file.path}
+              commentable={!diff.truncated}
+              onComment={(target) => onComment(target, file.page)}
+            />
           ) : (
             <p>No text diff was returned. Binary files may have no text patch.</p>
           )}
@@ -137,6 +267,7 @@ function FileDiff({
   );
 }
 export function BitbucketFiles({ context }: { context: Context }) {
+  const dc = context.provider === 'bitbucket-dc';
   const [files, setFiles] = useState<(ProviderBitbucketFile & { page: number })[]>([]);
   const [page, setPage] = useState(1);
   const [next, setNext] = useState<number | null>(null);
@@ -145,6 +276,7 @@ export function BitbucketFiles({ context }: { context: Context }) {
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<{ path: string; page: number }>();
+  const [commentIntent, setCommentIntent] = useState<BitbucketCommentActionIntent>();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
@@ -176,12 +308,21 @@ export function BitbucketFiles({ context }: { context: Context }) {
     setPending(true);
     setError('');
     void window.openkraken
-      .request({
-        id: requestId,
-        method: 'providerBitbucketPullFiles',
-        accountId: context.accountId,
-        options: { ...context.options, page },
-      })
+      .request(
+        dc
+          ? {
+              id: requestId,
+              method: 'providerBitbucketDcPullFiles',
+              accountId: context.accountId,
+              options: { ...context.options, page },
+            }
+          : {
+              id: requestId,
+              method: 'providerBitbucketPullFiles',
+              accountId: context.accountId,
+              options: { ...context.options, page },
+            },
+      )
       .then((result) => {
         if (!alive) return;
         if (result.kind === 'providerBitbucketPullFiles') {
@@ -214,16 +355,24 @@ export function BitbucketFiles({ context }: { context: Context }) {
       alive = false;
       void window.openkraken.cancel(requestId);
     };
-  }, [context, page, attempt]);
-  useProviderPoll(pending, `${page}/${attempt}`, async (read) => {
+  }, [context, dc, page, attempt]);
+  useProviderPoll(pending || !!commentIntent, `${page}/${attempt}`, async (read) => {
     const result = await pollNumberedPages(
       page,
       async (number) => {
-        const response = await read({
-          method: 'providerBitbucketPullFiles',
-          accountId: context.accountId,
-          options: { ...context.options, page: number },
-        });
+        const response = await read(
+          dc
+            ? {
+                method: 'providerBitbucketDcPullFiles',
+                accountId: context.accountId,
+                options: { ...context.options, page: number },
+              }
+            : {
+                method: 'providerBitbucketPullFiles',
+                accountId: context.accountId,
+                options: { ...context.options, page: number },
+              },
+        );
         if (response.kind !== 'providerBitbucketPullFiles')
           throw new Error('Changed files could not be refreshed.');
         return {
@@ -364,6 +513,25 @@ export function BitbucketFiles({ context }: { context: Context }) {
           context={context}
           file={selected}
           onStale={clearStale}
+          onComment={(inline, commentPage) =>
+            setCommentIntent({
+              action: 'inline',
+              inline,
+              page: commentPage,
+              revision: context.options.revision,
+            })
+          }
+        />
+      )}
+      {commentIntent && (
+        <BitbucketCommentActionDialog
+          provider={dc ? 'bitbucket-dc' : 'bitbucket'}
+          accountId={context.accountId}
+          repository={context.options.repository}
+          number={context.options.number}
+          repositoryId={context.options.revision.repositoryId}
+          intent={commentIntent}
+          close={() => setCommentIntent(undefined)}
         />
       )}
     </section>

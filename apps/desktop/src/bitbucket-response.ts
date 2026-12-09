@@ -34,6 +34,14 @@ export function bitbucketPageSchema<T extends z.ZodType>(item: T) {
     values: z.array(item).max(100),
   });
 }
+export type BitbucketWrite = <T>(
+  endpoint: string,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body: unknown,
+  parse: (data: unknown) => T,
+  expectedStatuses?: number[],
+) => Promise<T>;
+
 export function bitbucketUnique(ids: string[]) {
   if (new Set(ids).size !== ids.length)
     throw new ProviderError('PROVIDER_RESPONSE', 'Bitbucket returned duplicate entries.');

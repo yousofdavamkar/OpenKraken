@@ -16,6 +16,7 @@ export const pullDraftSchema = z
     body: z.string().max(65536),
     draft: z.boolean(),
     maintainerCanModify: z.boolean(),
+    closeSourceBranch: z.boolean().optional(),
     uncertain: z.boolean(),
   })
   .strict();

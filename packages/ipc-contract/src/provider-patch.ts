@@ -69,3 +69,26 @@ export function providerPatchLines(text: string) {
   }
   return oldRemaining || newRemaining ? invalid() : anchors;
 }
+
+const diffHeaderLine =
+  /^(?:diff --git |index |old mode |new mode |deleted file mode |new file mode |copy from |copy to |rename from |rename to |similarity index |dissimilarity index |--- |\+\+\+ )/;
+
+/** Single-file unified diff parser allowing standard git diff headers before the first hunk. */
+export function bitbucketPatchLines(text: string) {
+  const rows = text.split('\n');
+  let offset = 0;
+  while (offset < rows.length && !rows[offset]!.startsWith('@@ ')) {
+    if (!diffHeaderLine.test(rows[offset]!))
+      return new Map<number, { oldLine: number | null; newLine: number | null; text: string }>();
+    offset++;
+  }
+  if (offset >= rows.length)
+    return new Map<number, { oldLine: number | null; newLine: number | null; text: string }>();
+  const hunks = providerPatchLines(rows.slice(offset).join('\n'));
+  const shifted = new Map<
+    number,
+    { oldLine: number | null; newLine: number | null; text: string }
+  >();
+  for (const [row, value] of hunks) shifted.set(row + offset, value);
+  return shifted;
+}

@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { commitDraftRevisionSchema } from './commit-drafts.js';
-import { providerIssueOptionsSchema, providerRepositoryTargetSchema } from './providers.js';
+import {
+  providerBitbucketIssueKindSchema,
+  providerBitbucketIssuePrioritySchema,
+  providerBitbucketIssueStateSchema,
+  providerIssueOptionsSchema,
+  providerRepositoryTargetSchema,
+} from './providers.js';
 
 const number = providerIssueOptionsSchema.shape.number;
 export const issueDraftIntentSchema = z.discriminatedUnion('action', [
@@ -20,6 +26,9 @@ export const issueDraftSchema = z
     confidential: z.boolean(),
     internal: z.boolean(),
     reason: z.enum(['completed', 'not_planned']),
+    bitbucketState: providerBitbucketIssueStateSchema.optional(),
+    bitbucketKind: providerBitbucketIssueKindSchema.optional(),
+    bitbucketPriority: providerBitbucketIssuePrioritySchema.optional(),
     uncertain: z.boolean(),
   })
   .strict();
