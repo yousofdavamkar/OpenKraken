@@ -30,7 +30,13 @@ const choices = {
 } as const;
 type Choice = keyof typeof choices;
 
-export function Welcome({ actions, busy }: { actions: Record<Choice, () => void>; busy: boolean }) {
+export function Welcome({
+  actions,
+  busy,
+}: {
+  actions: Record<Choice | 'discover', () => void>;
+  busy: boolean;
+}) {
   const { language, messages } = useSyncExternalStore(subscribeLanguageChange, preferredCatalog);
   const [guided, setGuided] = useState(showGuide);
   const [choice, setChoice] = useState<Choice>('open');
@@ -81,6 +87,9 @@ export function Welcome({ actions, busy }: { actions: Record<Choice, () => void>
             disabled={busy}
           >
             {messages[choices[current].action]}
+          </button>
+          <button disabled={busy} onClick={actions.discover}>
+            {messages.scanFolder}
           </button>
           <button
             disabled={busy}

@@ -5,6 +5,7 @@ import {
   type ChangedFile,
 } from '@openkraken/ipc-contract';
 import { NulDecoder } from './parsers.js';
+import { commitSignature } from './commit-signature.js';
 import { GitError, type RunOptions, type runGit } from './runner.js';
 const statuses = {
   A: 'added',
@@ -88,6 +89,7 @@ export async function commitFiles(
   input: string,
   parentInput?: string,
   signal?: AbortSignal,
+  includeSignature = true,
 ) {
   const oid = oidSchema.parse(input);
   const parent = parentInput === undefined ? undefined : oidSchema.parse(parentInput);
@@ -106,29 +108,38 @@ export async function commitFiles(
     throw new GitError('INVALID_PARENT', 'Select one of this commit’s parents');
   const selected = parent ?? parents[0];
   const parser = new DiffTreeParser();
-  await run(
-    [
-      'diff-tree',
-      '--no-commit-id',
-      '--raw',
-      '-r',
-      '-z',
-      '--no-abbrev',
-      '--no-color',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--ignore-submodules=none',
-      '-M',
-      '-l1000',
-      ...(selected ? [selected, commit] : ['--root', commit]),
-      '--',
-    ],
-    {
-      signal,
-      maxBytes: 16 * 1024 * 1024,
-      timeoutMs: 30000,
-      onStdout: (chunk) => parser.push(chunk),
-    },
-  );
-  return commitFilesSchema.parse({ commit, parent: selected, parents, files: parser.finish() });
+  const [, signature] = await Promise.all([
+    run(
+      [
+        'diff-tree',
+        '--no-commit-id',
+        '--raw',
+        '-r',
+        '-z',
+        '--no-abbrev',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--ignore-submodules=none',
+        '-M',
+        '-l1000',
+        ...(selected ? [selected, commit] : ['--root', commit]),
+        '--',
+      ],
+      {
+        signal,
+        maxBytes: 16 * 1024 * 1024,
+        timeoutMs: 30000,
+        onStdout: (chunk) => parser.push(chunk),
+      },
+    ),
+    includeSignature ? commitSignature(run, commit, signal) : Promise.resolve(undefined),
+  ]);
+  return commitFilesSchema.parse({
+    commit,
+    parent: selected,
+    parents,
+    files: parser.finish(),
+    ...(signature ? { signature } : {}),
+  });
 }

@@ -90,7 +90,8 @@ export function selectPatch(file: FilePatch, selectedIds: number[], reverse = fa
   if (
     file.binary ||
     !file.hunks.length ||
-    !/^100(?:644|755)$/.test(reverse ? file.newMode : file.oldMode)
+    !/^100(?:644|755)$/.test(file.oldMode) ||
+    !/^100(?:644|755)$/.test(file.newMode)
   )
     throw new GitError(
       'PARTIAL_UNSUPPORTED',
@@ -108,13 +109,17 @@ export function selectPatch(file: FilePatch, selectedIds: number[], reverse = fa
   const baseExists = reverse ? file.newExists : file.oldExists,
     targetExists = reverse ? file.oldExists : file.newExists;
   const outputExists = targetExists || changes.some((line) => !selected.has(line.id));
+  const crlf =
+    file.hunks.some((h) => h.lines.some((l) => !l.noNewline && l.text.endsWith('\r'))) &&
+    file.hunks.every((h) => h.lines.every((l) => l.noNewline || l.text.endsWith('\r')));
   let patch = `diff --git ${quote(`a/${file.path}`)} ${quote(`b/${file.path}`)}\n`;
   if (!baseExists) patch += `new file mode ${reverse ? file.oldMode : file.newMode}\n`;
   if (!outputExists) patch += `deleted file mode ${reverse ? file.newMode : file.oldMode}\n`;
   patch += `--- ${baseExists ? quote(`a/${file.path}`) : '/dev/null'}\n+++ ${outputExists ? quote(`b/${file.path}`) : '/dev/null'}\n`;
   let delta = 0;
-  for (const hunk of file.hunks) {
-    const lines: string[] = [];
+  for (const [hunkIndex, hunk] of file.hunks.entries()) {
+    const isLastHunk = hunkIndex === file.hunks.length - 1;
+    const entries: { prefix: ' ' | '+' | '-'; text: string; noNewline: boolean }[] = [];
     let oldCount = 0,
       newCount = 0,
       changed = false;
@@ -135,14 +140,38 @@ export function selectPatch(file: FilePatch, selectedIds: number[], reverse = fa
       if (prefix !== '+') oldCount++;
       if (prefix !== '-') newCount++;
       if (prefix !== ' ') changed = true;
-      lines.push(prefix + original.text);
-      if (original.noNewline) lines.push('\\ No newline at end of file');
+      entries.push({ prefix, text: original.text, noNewline: !!original.noNewline });
     }
     if (!changed) continue;
+    const lastNew = entries.findLastIndex((entry) => entry.prefix !== '-');
+    const lines: string[] = [];
+    for (const [index, entry] of entries.entries()) {
+      if (entry.prefix === ' ' && entry.noNewline && (!isLastHunk || index !== lastNew)) {
+        // The input file lacked a trailing newline here, but output lines follow it.
+        lines.push(
+          '-' + entry.text,
+          '\\ No newline at end of file',
+          '+' + entry.text + (crlf ? '\r' : ''),
+        );
+        continue;
+      }
+      const suppressNoNewline =
+        entry.prefix === '+' && entry.noNewline && (!isLastHunk || index !== lastNew);
+      lines.push(entry.prefix + entry.text + (suppressNoNewline && crlf ? '\r' : ''));
+      if (entry.noNewline && !suppressNoNewline) lines.push('\\ No newline at end of file');
+    }
     const oldStart = reverse ? hunk.newStart : hunk.oldStart;
     const newStart = oldStart + delta + (oldCount === 0 ? 1 : 0) - (newCount === 0 ? 1 : 0);
     patch += `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@\n${lines.join('\n')}\n`;
     delta += newCount - oldCount;
   }
   return patch;
+}
+
+export function selectDiscardPatch(file: FilePatch, selectedIds: number[]) {
+  const patch = selectPatch(file, selectedIds, true);
+  const changes = file.hunks.flatMap((h) => h.lines).filter((l) => l.kind !== 'context');
+  const selected = new Set(selectedIds);
+  const deletesFile = !file.oldExists && changes.every((line) => selected.has(line.id));
+  return { patch, deletesFile };
 }

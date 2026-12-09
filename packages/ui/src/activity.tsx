@@ -21,6 +21,7 @@ const quietSuccesses = new Set<ActivityAction>([
   'open',
   'repositoryLinkOpen',
   'reopenRepository',
+  'openDiscoveredRepository',
   'openWorktree',
   'openSubmodule',
   'files',

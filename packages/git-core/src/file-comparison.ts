@@ -66,7 +66,7 @@ export async function commitComparison(
   signal?: AbortSignal,
 ) {
   const options = commitComparisonOptionsSchema.parse(input);
-  const changed = await commitFiles(run, options.commit, options.parent, signal);
+  const changed = await commitFiles(run, options.commit, options.parent, signal, false);
   const file = changed.files.find((file) => file.pathBytes === options.pathBytes);
   if (!file) throw new GitError('UNKNOWN_FILE', 'Select a file changed by this commit');
   const [oldVersion, newVersion] = await Promise.all([

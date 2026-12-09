@@ -16,6 +16,7 @@ import {
 } from './update-restart.js';
 import { updatesStateSchema } from '@openkraken/ipc-contract';
 import { RepositoryLinks } from './repository-links.js';
+import { DiscoveredRepositories } from './discovered-repositories.js';
 import { NativeEditorDrafts } from './native-editor-drafts.js';
 import { WorkingFileDrafts } from './working-file-drafts.js';
 import { CommitDrafts } from './commit-drafts.js';
@@ -37,6 +38,7 @@ import {
   shell,
 } from 'electron';
 import type { IpcMainInvokeEvent, UtilityProcess } from 'electron';
+import { realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -127,6 +129,7 @@ function nativeEditorDrafts() {
 let workingFileDrafts: WorkingFileDrafts | undefined;
 const draftRepositories = new Map<string, Repository>();
 const openedRepositories = new Map<string, string>();
+const discoveredRepositories = new DiscoveredRepositories();
 let repositoryTabs: RepositoryTabStore | undefined;
 // Only requests that open a repository add or activate a tab; later snapshots do not.
 const tabMethods = new Set<string>([
@@ -137,6 +140,7 @@ const tabMethods = new Set<string>([
   'openWorktree',
   'repositoryLinkOpen',
   'reopenRepository',
+  'openDiscoveredRepository',
 ]);
 const tabStore = () => (repositoryTabs ??= new RepositoryTabStore(app.getPath('userData')));
 let activeAppearance: AppearancePreferences = {
@@ -392,6 +396,7 @@ function createWindow(checkEntry = false) {
   });
   const cancelProviderSignIn = () => {
     terminalRepository = undefined;
+    discoveredRepositories.clear();
     void terminals.close();
     for (const controller of providerRequests.values()) controller.abort();
     providers?.deviceCancel();
@@ -412,6 +417,7 @@ function createWindow(checkEntry = false) {
   window.on('closed', () => {
     nativeDrafts?.detach(false);
     terminalRepository = undefined;
+    discoveredRepositories.clear();
     void terminals.close();
     window = undefined;
     for (const id of pending.keys()) service?.postMessage({ id });
@@ -1555,6 +1561,15 @@ export function startDesktop(
           if (!path) throw new Error('This repository tab is no longer available.');
           return await callService({ id: request.id, method: 'open', path });
         }
+        if (request.method === 'openDiscoveredRepository') {
+          // Only paths validated by a folder scan in this session may be opened by ID.
+          const discoveredPath = discoveredRepositories.resolve(request.discoveryId);
+          if (!discoveredPath)
+            throw new Error(
+              'This discovered repository is no longer available. Scan the folder again.',
+            );
+          return await callService({ id: request.id, method: 'open', path: discoveredPath });
+        }
         let path: string | undefined;
         if (
           request.method === 'open' ||
@@ -1604,11 +1619,20 @@ export function startDesktop(
             ...(credential ? { credential } : {}),
           });
         }
+        if (request.method === 'discover') {
+          const result = await callService({ ...request, path: path! });
+          if (result.kind !== 'discovery') return result;
+          const canonicalRoot = await realpath(path!).catch(() => path!);
+          const recorded = discoveredRepositories.record(canonicalRoot, result.paths);
+          return resultSchema.parse({
+            kind: 'discovery',
+            paths: result.paths,
+            root: recorded.root,
+            repositories: recorded.repositories,
+          });
+        }
         return await callService(
-          request.method === 'open' ||
-            request.method === 'init' ||
-            request.method === 'discover' ||
-            request.method === 'addWorktree'
+          request.method === 'open' || request.method === 'init' || request.method === 'addWorktree'
             ? { ...request, path: path! }
             : request,
         );

@@ -248,6 +248,24 @@ export function WorkingTreePanel() {
             setPreview(undefined);
           }}
           onClose={() => setPreview(undefined)}
+          onDiscard={
+            preview.side === 'worktree'
+              ? (lines) => {
+                  void mutate({
+                    id: crypto.randomUUID(),
+                    method: 'discardLines',
+                    repoId,
+                    options: {
+                      pathBytes: preview.pathBytes,
+                      token: preview.token,
+                      lines,
+                    },
+                  }).then((ok) => {
+                    if (ok) setPreview(undefined);
+                  });
+                }
+              : undefined
+          }
           onApply={(lines) => {
             void mutate({
               id: crypto.randomUUID(),

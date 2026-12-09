@@ -9,6 +9,7 @@ export function WorkingDiffDialog({
   busy,
   error,
   onApply,
+  onDiscard,
   onClose,
   onInspect,
 }: {
@@ -16,12 +17,14 @@ export function WorkingDiffDialog({
   busy: boolean;
   error?: string;
   onApply: (lines: number[]) => void;
+  onDiscard?: (lines: number[]) => void;
   onClose: () => void;
   onInspect: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     scroll = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -40,7 +43,16 @@ export function WorkingDiffDialog({
     overscan: 10,
   });
   const changed = diff.hunks.flatMap((h) => h.lines).filter((l) => l.kind !== 'context');
-  const toggle = (ids: number[]) =>
+  const selectedHunks = useMemo(
+    () =>
+      diff.hunks.filter((hunk) =>
+        hunk.lines.some((line) => line.kind !== 'context' && selected.has(line.id)),
+      ).length,
+    [diff.hunks, selected],
+  );
+  const allSelected = selected.size > 0 && selected.size === changed.length;
+  const toggle = (ids: number[]) => {
+    setConfirmDiscard(false);
     setSelected((previous) => {
       const next = new Set(previous),
         remove = ids.every((id) => previous.has(id));
@@ -50,12 +62,16 @@ export function WorkingDiffDialog({
       }
       return next;
     });
+  };
   return (
     <dialog
       ref={dialog}
       className="working-diff"
       aria-label="Working file changes"
-      onCancel={onClose}
+      onCancel={(event) => {
+        if (busy) event.preventDefault();
+        else onClose();
+      }}
     >
       <div className="diff-heading">
         <div>
@@ -65,7 +81,9 @@ export function WorkingDiffDialog({
         <button disabled={busy} onClick={onInspect}>
           Full comparison
         </button>
-        <button onClick={onClose}>Close diff</button>
+        <button disabled={busy} onClick={onClose}>
+          Close diff
+        </button>
       </div>
       {error && (
         <p role="alert" className="error">
@@ -77,18 +95,62 @@ export function WorkingDiffDialog({
       ) : (
         <>
           <div className="diff-actions">
-            <button onClick={() => toggle(changed.map((l) => l.id))}>
+            <button disabled={busy} onClick={() => toggle(changed.map((l) => l.id))}>
               {selected.size === changed.length ? 'Clear selection' : 'Select all changes'}
             </button>
             <span>{selected.size} changed lines selected</span>
-            <button
-              className="primary"
-              disabled={busy || !selected.size}
-              onClick={() => onApply([...selected])}
-            >
-              {diff.side === 'index' ? 'Unstage selected lines' : 'Stage selected lines'}
-            </button>
+            <div className="diff-action-buttons">
+              {diff.side === 'worktree' && onDiscard && (
+                <button
+                  className="danger"
+                  disabled={busy || !selected.size}
+                  onClick={() => setConfirmDiscard(true)}
+                >
+                  Discard selected lines
+                </button>
+              )}
+              <button
+                className="primary"
+                disabled={busy || !selected.size}
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onApply([...selected]);
+                }}
+              >
+                {diff.side === 'index' ? 'Unstage selected lines' : 'Stage selected lines'}
+              </button>
+            </div>
           </div>
+          {confirmDiscard && diff.side === 'worktree' && onDiscard && selected.size > 0 && (
+            <div
+              className="diff-discard-confirm"
+              role="region"
+              aria-label="Confirm discard selected lines"
+            >
+              <p>
+                <strong>
+                  Discard {selected.size} selected {selected.size === 1 ? 'line' : 'lines'} across{' '}
+                  {selectedHunks} {selectedHunks === 1 ? 'hunk' : 'hunks'} in{' '}
+                  <code>{diff.path}</code>?
+                </strong>
+              </p>
+              <p>
+                {!diff.oldExists && allSelected
+                  ? 'All lines are selected, so this untracked file will be moved to application trash. Undo can restore it.'
+                  : !diff.oldExists
+                    ? 'Selected lines will be removed from this untracked file. Undo can restore the previous file contents.'
+                    : 'Selected unstaged changes will be reverted to match the staged version. Staged changes are kept, and Undo can restore the previous file contents.'}
+              </p>
+              <div className="diff-confirm-actions">
+                <button disabled={busy} onClick={() => setConfirmDiscard(false)}>
+                  Keep changes
+                </button>
+                <button className="danger" disabled={busy} onClick={() => onDiscard([...selected])}>
+                  Confirm discard
+                </button>
+              </div>
+            </div>
+          )}
           <p className="diff-note">
             Within a replacement block, kept deleted lines stay before selected additions. Select
             the whole hunk to keep its complete replacement.
