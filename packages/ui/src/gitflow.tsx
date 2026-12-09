@@ -699,13 +699,13 @@ function GitFlowDialog({ repoId, close }: { repoId: string; close: () => void })
 
 export function GitFlowControl() {
   const { messages } = useMessages();
-  const { snapshot, busy } = useRepository();
+  const { snapshot, busy, syncing } = useRepository();
   const [open, setOpen] = useState(false);
   return (
     <>
       <CommandButton
         command="repository.gitflow"
-        disabled={!snapshot || snapshot.repository.isBare || !!busy}
+        disabled={!snapshot || snapshot.repository.isBare || (!!busy && !syncing)}
         onClick={() => setOpen(true)}
       >
         {messages.gitFlowButton}

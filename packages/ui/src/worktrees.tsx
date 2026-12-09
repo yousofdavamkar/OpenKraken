@@ -506,13 +506,13 @@ function WorktreeDialog({ repoId, close }: { repoId: string; close: () => void }
 
 export function WorktreesControl() {
   const { messages } = useMessages();
-  const { snapshot, busy } = useRepository();
+  const { snapshot, busy, syncing } = useRepository();
   const [open, setOpen] = useState(false);
   return (
     <>
       <CommandButton
         command="repository.worktrees"
-        disabled={!snapshot || !!busy}
+        disabled={!snapshot || (!!busy && !syncing)}
         onClick={() => setOpen(true)}
       >
         {messages.worktreesButton}

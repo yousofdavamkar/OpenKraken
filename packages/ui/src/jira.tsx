@@ -59,14 +59,16 @@ function JiraWriteDialog({
   const [transitionId, setTransitionId] = useState(
     mode.action === 'transition' ? (mode.issue.transitions[0]?.id ?? '') : '',
   );
-  const [projectKey, setProjectKey] = useState(
-    mode.action === 'create' ? mode.defaultProjectKey || mode.projects[0]?.key || '' : '',
-  );
+  const initialProjectKey =
+    mode.action === 'create' ? mode.defaultProjectKey || mode.projects[0]?.key || '' : '';
+  const [projectKey, setProjectKey] = useState(initialProjectKey);
   const [issueTypes, setIssueTypes] = useState<string[]>([]);
   const [issueType, setIssueType] = useState('Task');
   const [summary, setSummary] = useState('');
   const [description, setDescription] = useState('');
-  const [loadingProject, setLoadingProject] = useState(false);
+  const [loadingProject, setLoadingProject] = useState(
+    mode.action === 'create' && !!initialProjectKey,
+  );
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -86,10 +88,15 @@ function JiraWriteDialog({
   }, []);
 
   useEffect(() => {
-    if (mode.action !== 'create' || !projectKey) return;
+    if (mode.action !== 'create' || !projectKey) {
+      setIssueTypes([]);
+      setLoadingProject(false);
+      return;
+    }
     const id = crypto.randomUUID();
     let mounted = true;
     setLoadingProject(true);
+    setIssueTypes([]);
     void window.openkraken
       .request({
         id,
@@ -102,8 +109,8 @@ function JiraWriteDialog({
         if (response.kind === 'jiraProjectDetails') {
           const types = response.project.issueTypes ?? [];
           setIssueTypes(types);
-          if (types.length > 0 && !types.includes(issueType)) {
-            setIssueType(types[0]!);
+          if (types.length > 0) {
+            setIssueType((current) => (types.includes(current) ? current : types[0]!));
           }
         }
       })
@@ -321,18 +328,22 @@ function JiraWriteDialog({
             </label>
             <label>
               Issue type
-              {issueTypes.length > 0 ? (
+              {loadingProject || issueTypes.length > 0 ? (
                 <select
                   aria-label="Issue type"
                   disabled={uncertain || loadingProject}
                   value={issueType}
                   onChange={(event) => setIssueType(event.target.value)}
                 >
-                  {issueTypes.map((type) => (
-                    <option key={type} value={type}>
-                      {type}
-                    </option>
-                  ))}
+                  {issueTypes.length > 0 ? (
+                    issueTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={issueType}>Loading issue types…</option>
+                  )}
                 </select>
               ) : (
                 <input
