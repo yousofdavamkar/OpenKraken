@@ -1322,11 +1322,13 @@ export class ProviderService {
           'Use Azure DevOps pull-request browsing for this account.',
         );
       const driver =
-        account.provider === 'bitbucket'
-          ? this.bitbucket
-          : account.provider === 'gitlab'
-            ? this.gitlab
-            : this.github;
+        account.provider === 'bitbucket-dc'
+          ? this.bitbucketDc
+          : account.provider === 'bitbucket'
+            ? this.bitbucket
+            : account.provider === 'gitlab'
+              ? this.gitlab
+              : this.github;
       return driver.pullRequests(account.origin, token, options, signal);
     });
   }
