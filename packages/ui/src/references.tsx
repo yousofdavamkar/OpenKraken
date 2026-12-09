@@ -29,17 +29,19 @@ export function ReferenceDialog({
   action,
   target,
   reference,
+  initialName,
   close,
 }: {
   action: Action;
   target: string;
   reference?: Ref;
+  initialName?: string;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { snapshot, busy: active, syncing } = useRepository();
   const busy = syncing ? undefined : active;
-  const [name, setName] = useState(reference?.shortName ?? '');
+  const [name, setName] = useState(initialName ?? reference?.shortName ?? '');
   const [message, setMessage] = useState('');
   const [upstream, setUpstream] = useState(reference?.upstream?.ref ?? '');
   const [sign, setSign] = useState(false);
@@ -88,6 +90,7 @@ export function ReferenceDialog({
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         if (!busy) close();
       }}
     >

@@ -8,6 +8,22 @@ const empty: CommitDraft = {
   amendHead: null,
   sign: 'default',
 };
+type CommitMessageInserter = (prefix: string) => boolean;
+const commitMessageInserters = new Set<CommitMessageInserter>();
+
+export function registerCommitMessageInserter(inserter: CommitMessageInserter) {
+  commitMessageInserters.add(inserter);
+  return () => {
+    commitMessageInserters.delete(inserter);
+  };
+}
+
+export function insertIntoCommitMessage(prefix: string): boolean {
+  for (const inserter of commitMessageInserters) {
+    if (inserter(prefix)) return true;
+  }
+  return false;
+}
 type Session = {
   draft: CommitDraft;
   revision: string | null;
@@ -119,5 +135,19 @@ export function useCommitDraft(repoId: string | undefined) {
       void current.flush();
     }, 250);
   };
-  return { draft, ready, restored, status, error, change };
+  const insertPrefix = (rawPrefix: string): boolean => {
+    const current = session.current;
+    const prefix = rawPrefix.trim();
+    if (!current || !current.live || !prefix) return false;
+    const field = current.draft.amend ? 'amendMessage' : 'message';
+    const existing = current.draft[field];
+    const next = existing.startsWith(`${prefix} `)
+      ? existing
+      : existing.length > 0
+        ? `${prefix} ${existing}`
+        : `${prefix} `;
+    change({ [field]: next });
+    return true;
+  };
+  return { draft, ready, restored, status, error, change, insertPrefix };
 }

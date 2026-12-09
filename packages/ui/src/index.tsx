@@ -36,6 +36,7 @@ import { GitProgress } from './git-progress.js';
 import { CloneDialog } from './clone.js';
 import { DiscoverDialog } from './discover.js';
 import { Issues } from './issues.js';
+import { JiraControl } from './jira.js';
 import { PullRequests } from './pull-requests.js';
 import { ProviderAccountsControl } from './providers.js';
 import { SshKeysCommand } from './ssh-keys.js';
@@ -240,6 +241,7 @@ function App() {
           <span className="toolbar-separator" aria-hidden="true" />
           <PullRequests />
           <Issues />
+          <JiraControl />
         </div>
         <div className="toolbar-secondary">
           <ManageRemotes />
