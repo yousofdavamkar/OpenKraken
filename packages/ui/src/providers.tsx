@@ -21,9 +21,7 @@ function AccountsDialog({ close }: { close: () => void }) {
   const active = useRef<string | undefined>(undefined);
   const alive = useRef(true);
   const [state, setState] = useState<ProviderAccounts>();
-  const [provider, setProvider] = useState<'github' | 'gitlab' | 'bitbucket' | 'bitbucket-dc'>(
-    'github',
-  );
+  const [provider, setProvider] = useState<ProviderAccount['provider']>('github');
   const [origin, setOrigin] = useState('https://github.com');
   const [pending, setPending] = useState(false);
   const [deviceBusy, setDeviceBusy] = useState(false);
@@ -65,8 +63,8 @@ function AccountsDialog({ close }: { close: () => void }) {
     >
       <h2>Provider accounts</h2>
       <p>
-        Connect GitHub, GitHub Enterprise, GitLab, Bitbucket Cloud, or Bitbucket Data Center to your
-        local app.
+        Connect GitHub, GitHub Enterprise, GitLab, Bitbucket Cloud, Bitbucket Data Center, or Azure
+        DevOps to your local app.
       </p>
       {state && !state.keychainAvailable && (
         <p role="status">Unlock or enable your operating-system keychain to connect a provider.</p>
@@ -77,23 +75,29 @@ function AccountsDialog({ close }: { close: () => void }) {
           <p>
             {account.provider === 'bitbucket-dc'
               ? 'Bitbucket Data Center'
-              : account.provider === 'bitbucket'
-                ? 'Bitbucket Cloud'
-                : account.provider === 'gitlab'
-                  ? 'GitLab'
-                  : 'GitHub'}{' '}
+              : account.provider === 'azure'
+                ? 'Azure DevOps'
+                : account.provider === 'bitbucket'
+                  ? 'Bitbucket Cloud'
+                  : account.provider === 'gitlab'
+                    ? 'GitLab'
+                    : 'GitHub'}{' '}
             · {account.origin}
           </p>
-          {account.provider !== 'bitbucket' && account.provider !== 'bitbucket-dc' && (
-            <CreateRemoteRepository
-              key={account.login}
-              account={account}
-              disabled={!state.keychainAvailable || pending || deviceBusy}
-            />
+          {account.provider !== 'bitbucket' &&
+            account.provider !== 'bitbucket-dc' &&
+            account.provider !== 'azure' && (
+              <CreateRemoteRepository
+                key={account.login}
+                account={account}
+                disabled={!state.keychainAvailable || pending || deviceBusy}
+              />
+            )}
+          {account.provider !== 'bitbucket-dc' && account.provider !== 'azure' && (
+            <SavedIssueDrafts account={account} />
           )}
-          {account.provider !== 'bitbucket-dc' && <SavedIssueDrafts account={account} />}
-          <SavedPullDrafts account={account} />
-          <SavedMergeDrafts account={account} />
+          {account.provider !== 'azure' && <SavedPullDrafts account={account} />}
+          {account.provider !== 'azure' && <SavedMergeDrafts account={account} />}
           {account.provider === 'github' && <SavedReviewDrafts scope={{ accountId: account.id }} />}
           <button
             disabled={pending || deviceBusy}
@@ -132,20 +136,24 @@ function AccountsDialog({ close }: { close: () => void }) {
             const selected =
               event.target.value === 'bitbucket-dc'
                 ? 'bitbucket-dc'
-                : event.target.value === 'bitbucket'
-                  ? 'bitbucket'
-                  : event.target.value === 'gitlab'
-                    ? 'gitlab'
-                    : 'github';
+                : event.target.value === 'azure'
+                  ? 'azure'
+                  : event.target.value === 'bitbucket'
+                    ? 'bitbucket'
+                    : event.target.value === 'gitlab'
+                      ? 'gitlab'
+                      : 'github';
             setProvider(selected);
             setOrigin(
               selected === 'bitbucket-dc'
                 ? 'https://'
-                : selected === 'bitbucket'
-                  ? 'https://bitbucket.org'
-                  : selected === 'gitlab'
-                    ? 'https://gitlab.com'
-                    : 'https://github.com',
+                : selected === 'azure'
+                  ? 'https://dev.azure.com/'
+                  : selected === 'bitbucket'
+                    ? 'https://bitbucket.org'
+                    : selected === 'gitlab'
+                      ? 'https://gitlab.com'
+                      : 'https://github.com',
             );
             if (token.current) token.current.value = '';
             setError(undefined);
@@ -155,6 +163,7 @@ function AccountsDialog({ close }: { close: () => void }) {
           <option value="gitlab">GitLab / Self-Managed</option>
           <option value="bitbucket">Bitbucket Cloud</option>
           <option value="bitbucket-dc">Bitbucket Data Center / Server</option>
+          <option value="azure">Azure DevOps / Server</option>
         </select>
       </label>
       <label>
@@ -165,6 +174,11 @@ function AccountsDialog({ close }: { close: () => void }) {
           required
           value={origin}
           readOnly={provider === 'bitbucket'}
+          placeholder={
+            provider === 'azure'
+              ? 'https://dev.azure.com/organization or https://server/collection'
+              : undefined
+          }
           maxLength={2048}
           disabled={pending || deviceBusy}
           onChange={(event) => setOrigin(event.target.value)}
@@ -240,6 +254,13 @@ function AccountsDialog({ close }: { close: () => void }) {
           <p>
             Enter your self-hosted Bitbucket Data Center HTTPS origin and an HTTP access token
             created in your account settings.
+          </p>
+        )}
+        {provider === 'azure' && (
+          <p>
+            Enter https://dev.azure.com/organization or your self-hosted Azure DevOps Server
+            collection URL. Use a Personal Access Token with Code (Read &amp; Write), Pull Request
+            Threads, and Work Items scopes as needed.
           </p>
         )}
         <p>

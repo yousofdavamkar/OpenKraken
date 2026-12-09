@@ -1,3 +1,4 @@
+import { AzureRepositories } from './azure-projects.js';
 import { BitbucketWorkspaces } from './bitbucket-workspaces.js';
 import { ForkRepositoryDialog } from './fork-repository.js';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -344,6 +345,7 @@ export function ProviderRepositoryPicker({
     accountId: string,
     repository: ProviderRepository,
     provider: ProviderAccount['provider'],
+    accountOrigin: string,
     providerUserId?: string,
   ) => void;
   collaboration?: 'pulls' | 'issues';
@@ -430,25 +432,44 @@ export function ProviderRepositoryPicker({
           </select>
         </label>
       )}
-      {accountId && state?.keychainAvailable && (
-        <Pages
-          key={accountId}
-          accountId={accountId}
-          provider={selectedAccount?.provider}
-          origin={selectedAccount?.origin}
-          onSelect={(repository) => {
-            const account = state.accounts.find((account) => account.id === accountId);
-            if (account)
+      {accountId &&
+        state?.keychainAvailable &&
+        selectedAccount &&
+        (selectedAccount.provider === 'azure' ? (
+          <AzureRepositories
+            key={accountId}
+            accountId={accountId}
+            origin={selectedAccount.origin}
+            collaboration={collaboration}
+            onSelect={(repository) => {
               onSelect(
                 repository.cloneUrl,
                 accountId,
                 repository,
-                account.provider,
-                account.providerUserId,
+                selectedAccount.provider,
+                selectedAccount.origin,
+                selectedAccount.providerUserId,
               );
-          }}
-        />
-      )}
+            }}
+          />
+        ) : (
+          <Pages
+            key={accountId}
+            accountId={accountId}
+            provider={selectedAccount.provider}
+            origin={selectedAccount.origin}
+            onSelect={(repository) => {
+              onSelect(
+                repository.cloneUrl,
+                accountId,
+                repository,
+                selectedAccount.provider,
+                selectedAccount.origin,
+                selectedAccount.providerUserId,
+              );
+            }}
+          />
+        ))}
     </section>
   );
 }

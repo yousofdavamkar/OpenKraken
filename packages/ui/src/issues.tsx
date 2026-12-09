@@ -8,6 +8,7 @@ import type {
   ProviderIssueSummary,
   ProviderIssueComment,
 } from '@openkraken/ipc-contract';
+import { AzureWorkItems } from './azure-work-items.js';
 import { GitLabEditIssue, IssueAction } from './issue-actions.js';
 import { ProviderRepositoryPicker } from './provider-repositories.js';
 import { ProviderPolling, pollNumberedPages, useProviderPoll } from './provider-polling.js';
@@ -1014,59 +1015,70 @@ function IssueDialog({ close }: { close: () => void }) {
         close();
       }}
     >
-      <h2>Issues</h2>
+      <h2>{target?.provider === 'azure' ? 'Work items' : 'Issues'}</h2>
       {target ? (
-        <>
-          <p>
-            {target.origin}/{target.repository.owner}/{target.repository.name}
-          </p>
-          <div className="dialog-actions">
-            {
-              <IssueAction
-                target={target}
-                intent={{ action: 'create' }}
-                finished={(changed) => {
-                  if (changed) {
-                    setState('open');
-                    setVersion((value) => value + 1);
-                  }
-                }}
-              />
-            }
-            <button onClick={() => setTarget(undefined)}>Choose repository</button>
-            <label>
-              Issue state{' '}
-              <select
-                aria-label="Issue state"
-                value={state}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (value === 'open' || value === 'closed' || value === 'all') setState(value);
-                }}
-              >
-                <option value="open">Open</option>
-                <option value="closed">Closed</option>
-                <option value="all">All</option>
-              </select>
-            </label>
-          </div>
-          <ProviderPolling
-            key={`${target.accountId}/${target.repository.owner}/${target.repository.name}/${state}/${version}`}
-            accountId={target.accountId}
-            scope={`issues/${target.repository.owner}/${target.repository.name}`}
-          >
-            <IssuePages target={target} state={state} />
-          </ProviderPolling>
-        </>
+        target.provider === 'azure' ? (
+          <AzureWorkItems
+            target={{
+              accountId: target.accountId,
+              origin: target.origin,
+              project: target.repository.owner,
+            }}
+            onChooseProject={() => setTarget(undefined)}
+          />
+        ) : (
+          <>
+            <p>
+              {target.origin}/{target.repository.owner}/{target.repository.name}
+            </p>
+            <div className="dialog-actions">
+              {
+                <IssueAction
+                  target={target}
+                  intent={{ action: 'create' }}
+                  finished={(changed) => {
+                    if (changed) {
+                      setState('open');
+                      setVersion((value) => value + 1);
+                    }
+                  }}
+                />
+              }
+              <button onClick={() => setTarget(undefined)}>Choose repository</button>
+              <label>
+                Issue state{' '}
+                <select
+                  aria-label="Issue state"
+                  value={state}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === 'open' || value === 'closed' || value === 'all') setState(value);
+                  }}
+                >
+                  <option value="open">Open</option>
+                  <option value="closed">Closed</option>
+                  <option value="all">All</option>
+                </select>
+              </label>
+            </div>
+            <ProviderPolling
+              key={`${target.accountId}/${target.repository.owner}/${target.repository.name}/${state}/${version}`}
+              accountId={target.accountId}
+              scope={`issues/${target.repository.owner}/${target.repository.name}`}
+            >
+              <IssuePages target={target} state={state} />
+            </ProviderPolling>
+          </>
+        )
       ) : (
         <ProviderRepositoryPicker
           collaboration="issues"
-          onSelect={(url, accountId, repository, provider) => {
+          onSelect={(url, accountId, repository, provider, accountOrigin) => {
             setState('open');
             setTarget({
               provider,
               accountId,
-              origin: new URL(url).origin,
+              origin: provider === 'azure' ? accountOrigin : new URL(url).origin,
               repository: { owner: repository.owner, name: repository.name },
             });
           }}

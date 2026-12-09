@@ -69,6 +69,51 @@ import {
   type ProviderBitbucketRepositoriesOptions,
 } from '@openkraken/ipc-contract';
 import { BitbucketProvider } from './bitbucket-provider.js';
+import { AzureDevOpsProvider } from './azure-provider.js';
+import {
+  providerAzureCloneUrlSchema,
+  providerAzureCompletePullIntentSchema,
+  providerAzureCompletePullWriteSchema,
+  providerAzureCreatePullIntentSchema,
+  providerAzureCreatePullWriteSchema,
+  providerAzurePullFileDiffOptionsSchema,
+  providerAzurePullFilesOptionsSchema,
+  providerAzurePullListOptionsSchema,
+  providerAzurePullOptionsSchema,
+  providerAzurePullStatusesOptionsSchema,
+  providerAzurePullThreadsOptionsSchema,
+  providerAzureRepositoriesOptionsSchema,
+  providerAzureThreadIntentSchema,
+  providerAzureThreadWriteSchema,
+  providerAzureVoteIntentSchema,
+  providerAzureVoteWriteSchema,
+  providerAzureWorkItemCommentIntentSchema,
+  providerAzureWorkItemCommentsOptionsSchema,
+  providerAzureWorkItemCommentWriteSchema,
+  providerAzureWorkItemListOptionsSchema,
+  providerAzureWorkItemOptionsSchema,
+  type AzureRequest,
+  type ProviderAzureCompletePullIntent,
+  type ProviderAzureCompletePullWrite,
+  type ProviderAzureCreatePullIntent,
+  type ProviderAzureCreatePullWrite,
+  type ProviderAzurePullFileDiffOptions,
+  type ProviderAzurePullFilesOptions,
+  type ProviderAzurePullListOptions,
+  type ProviderAzurePullOptions,
+  type ProviderAzurePullStatusesOptions,
+  type ProviderAzurePullThreadsOptions,
+  type ProviderAzureRepositoriesOptions,
+  type ProviderAzureThreadIntent,
+  type ProviderAzureThreadWrite,
+  type ProviderAzureVoteIntent,
+  type ProviderAzureVoteWrite,
+  type ProviderAzureWorkItemCommentIntent,
+  type ProviderAzureWorkItemCommentsOptions,
+  type ProviderAzureWorkItemCommentWrite,
+  type ProviderAzureWorkItemListOptions,
+  type ProviderAzureWorkItemOptions,
+} from '@openkraken/ipc-contract';
 import {
   BitbucketFlow,
   BitbucketOAuth,
@@ -232,6 +277,7 @@ export class ProviderService {
     private bitbucket = new BitbucketProvider(),
     private bitbucketOAuth = new BitbucketOAuth(),
     private bitbucketDc = new BitbucketDcProvider(),
+    private azure = new AzureDevOpsProvider(),
   ) {
     this.manifest = join(directory, 'provider-accounts.json');
     this.gitlabFlow = new GitLabFlow(
@@ -268,11 +314,13 @@ export class ProviderService {
   private accountDriver(provider: ProviderAccount['provider']) {
     return provider === 'bitbucket-dc'
       ? this.bitbucketDc
-      : provider === 'bitbucket'
-        ? this.bitbucket
-        : provider === 'gitlab'
-          ? this.gitlab
-          : this.github;
+      : provider === 'azure'
+        ? this.azure
+        : provider === 'bitbucket'
+          ? this.bitbucket
+          : provider === 'gitlab'
+            ? this.gitlab
+            : this.github;
   }
   private repositoryDriver(account: ProviderAccount) {
     if (account.provider === 'bitbucket')
@@ -284,6 +332,11 @@ export class ProviderService {
       throw new ProviderError(
         'PROVIDER_UNSUPPORTED',
         'This repository action is not available for Bitbucket Data Center.',
+      );
+    if (account.provider === 'azure')
+      throw new ProviderError(
+        'PROVIDER_UNSUPPORTED',
+        'This action uses the Azure DevOps workflow for this account.',
       );
     return account.provider === 'gitlab' ? this.gitlab : this.github;
   }
@@ -677,6 +730,8 @@ export class ProviderService {
       const { account, token } = await this.authorize(id, signal);
       if (account.provider === 'bitbucket-dc')
         return this.bitbucketDc.repositories(account.origin, token, page, signal);
+      if (account.provider === 'azure')
+        return this.azure.repositories(account.origin, token, { page }, signal);
       return this.repositoryDriver(account).repositories(account.origin, token, page, signal);
     });
   }
@@ -701,6 +756,358 @@ export class ProviderService {
         throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose a Bitbucket Data Center account.');
       return this.bitbucketDc.projectRepositories(account.origin, token, options, signal);
     });
+  }
+  private async authorizeAzure(id: string, signal?: AbortSignal) {
+    const credentials = await this.authorize(id, signal);
+    if (credentials.account.provider !== 'azure')
+      throw new ProviderError('PROVIDER_UNSUPPORTED', 'Choose an Azure DevOps account.');
+    return credentials;
+  }
+  azureProjects(id: string, page: number, signal?: AbortSignal) {
+    return this.run(async () => {
+      providerRepositoryPageNumberSchema.parse(page);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.projects(account.origin, token, page, signal);
+    });
+  }
+  azureRepositories(id: string, input: ProviderAzureRepositoriesOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureRepositoriesOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.repositories(account.origin, token, options, signal);
+    });
+  }
+  azurePullRequests(id: string, input: ProviderAzurePullListOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullListOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullRequests(account.origin, token, options, signal);
+    });
+  }
+  azurePullRequest(id: string, input: ProviderAzurePullOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullRequest(account.origin, token, account.providerUserId, options, signal);
+    });
+  }
+  azurePullIterations(id: string, input: ProviderAzurePullOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullIterations(account.origin, token, options, signal);
+    });
+  }
+  azurePullFiles(id: string, input: ProviderAzurePullFilesOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullFilesOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullFiles(account.origin, token, options, signal);
+    });
+  }
+  azurePullFileDiff(id: string, input: ProviderAzurePullFileDiffOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullFileDiffOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullFileDiff(account.origin, token, options, signal);
+    });
+  }
+  azurePullThreads(id: string, input: ProviderAzurePullThreadsOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullThreadsOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullThreads(account.origin, token, options, signal);
+    });
+  }
+  azurePullStatuses(id: string, input: ProviderAzurePullStatusesOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzurePullStatusesOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.pullStatuses(account.origin, token, options, signal);
+    });
+  }
+  previewAzureThreadAction(id: string, input: ProviderAzureThreadIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureThreadIntentSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.previewThreadAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  writeAzureThreadAction(id: string, input: ProviderAzureThreadWrite, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureThreadWriteSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.writeThreadAction(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewAzurePullVote(id: string, input: ProviderAzureVoteIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureVoteIntentSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.previewPullVote(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  submitAzurePullVote(id: string, input: ProviderAzureVoteWrite, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureVoteWriteSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.submitPullVote(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  previewAzureCreatePull(id: string, input: ProviderAzureCreatePullIntent, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureCreatePullIntentSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.previewCreatePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  createAzurePull(id: string, input: ProviderAzureCreatePullWrite, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureCreatePullWriteSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.createPull(account.origin, token, account.providerUserId, options, signal);
+    });
+  }
+  previewAzureCompletePull(
+    id: string,
+    input: ProviderAzureCompletePullIntent,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerAzureCompletePullIntentSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.previewCompletePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  completeAzurePull(id: string, input: ProviderAzureCompletePullWrite, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureCompletePullWriteSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.completePull(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  azureWorkItems(id: string, input: ProviderAzureWorkItemListOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureWorkItemListOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.workItems(account.origin, token, options, signal);
+    });
+  }
+  azureWorkItem(id: string, input: ProviderAzureWorkItemOptions, signal?: AbortSignal) {
+    return this.run(async () => {
+      const options = providerAzureWorkItemOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.workItem(account.origin, token, options, signal);
+    });
+  }
+  azureWorkItemComments(
+    id: string,
+    input: ProviderAzureWorkItemCommentsOptions,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerAzureWorkItemCommentsOptionsSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.workItemComments(account.origin, token, options, signal);
+    });
+  }
+  previewAzureWorkItemComment(
+    id: string,
+    input: ProviderAzureWorkItemCommentIntent,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerAzureWorkItemCommentIntentSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.previewWorkItemComment(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  createAzureWorkItemComment(
+    id: string,
+    input: ProviderAzureWorkItemCommentWrite,
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      const options = providerAzureWorkItemCommentWriteSchema.parse(input);
+      const { account, token } = await this.authorizeAzure(id, signal);
+      return this.azure.createWorkItemComment(
+        account.origin,
+        token,
+        account.providerUserId,
+        options,
+        signal,
+      );
+    });
+  }
+  async handleAzureRequest(request: AzureRequest, signal?: AbortSignal) {
+    switch (request.method) {
+      case 'providerAzureProjects':
+        return {
+          kind: 'providerAzureProjects' as const,
+          page: await this.azureProjects(request.accountId, request.page, signal),
+        };
+      case 'providerAzureRepositories':
+        return {
+          kind: 'providerRepositories' as const,
+          page: await this.azureRepositories(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullRequests':
+        return {
+          kind: 'providerAzurePullRequests' as const,
+          page: await this.azurePullRequests(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullRequest':
+        return {
+          kind: 'providerAzurePullRequest' as const,
+          pullRequest: await this.azurePullRequest(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullIterations':
+        return {
+          kind: 'providerAzurePullIterations' as const,
+          iterations: await this.azurePullIterations(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullFiles':
+        return {
+          kind: 'providerAzurePullFiles' as const,
+          page: await this.azurePullFiles(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullFileDiff':
+        return {
+          kind: 'providerAzurePullFileDiff' as const,
+          diff: await this.azurePullFileDiff(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullThreads':
+        return {
+          kind: 'providerAzurePullThreads' as const,
+          page: await this.azurePullThreads(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullStatuses':
+        return {
+          kind: 'providerAzurePullStatuses' as const,
+          statuses: await this.azurePullStatuses(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullThreadPreview':
+        return {
+          kind: 'providerAzurePullThreadPreview' as const,
+          preview: await this.previewAzureThreadAction(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullThreadWrite':
+        return {
+          kind: 'providerAzurePullThreadWritten' as const,
+          result: await this.writeAzureThreadAction(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullVotePreview':
+        return {
+          kind: 'providerAzurePullVotePreview' as const,
+          preview: await this.previewAzurePullVote(request.accountId, request.options, signal),
+        };
+      case 'providerAzurePullVoteWrite':
+        return {
+          kind: 'providerAzurePullVoteWritten' as const,
+          reviewer: await this.submitAzurePullVote(request.accountId, request.options, signal),
+        };
+      case 'providerAzureCreatePullPreview':
+        return {
+          kind: 'providerAzureCreatePullPreview' as const,
+          preview: await this.previewAzureCreatePull(request.accountId, request.options, signal),
+        };
+      case 'providerAzureCreatePull':
+        return {
+          kind: 'providerAzurePullCreated' as const,
+          pullRequest: await this.createAzurePull(request.accountId, request.options, signal),
+        };
+      case 'providerAzureCompletePullPreview':
+        return {
+          kind: 'providerAzureCompletePullPreview' as const,
+          preview: await this.previewAzureCompletePull(request.accountId, request.options, signal),
+        };
+      case 'providerAzureCompletePull':
+        return {
+          kind: 'providerAzurePullCompleted' as const,
+          pullRequest: await this.completeAzurePull(request.accountId, request.options, signal),
+        };
+      case 'providerAzureWorkItems':
+        return {
+          kind: 'providerAzureWorkItems' as const,
+          page: await this.azureWorkItems(request.accountId, request.options, signal),
+        };
+      case 'providerAzureWorkItem':
+        return {
+          kind: 'providerAzureWorkItem' as const,
+          workItem: await this.azureWorkItem(request.accountId, request.options, signal),
+        };
+      case 'providerAzureWorkItemComments':
+        return {
+          kind: 'providerAzureWorkItemComments' as const,
+          page: await this.azureWorkItemComments(request.accountId, request.options, signal),
+        };
+      case 'providerAzureWorkItemCommentPreview':
+        return {
+          kind: 'providerAzureWorkItemCommentPreview' as const,
+          preview: await this.previewAzureWorkItemComment(
+            request.accountId,
+            request.options,
+            signal,
+          ),
+        };
+      case 'providerAzureWorkItemCommentWrite':
+        return {
+          kind: 'providerAzureWorkItemCommentWritten' as const,
+          comment: await this.createAzureWorkItemComment(
+            request.accountId,
+            request.options,
+            signal,
+          ),
+        };
+    }
   }
   pullTemplates(id: string, input: ProviderPullTemplatesOptions, signal?: AbortSignal) {
     return this.run(async () => {
@@ -753,12 +1160,18 @@ export class ProviderService {
     return this.run(async () => {
       const options = providerPullListOptionsSchema.parse(input);
       const { account, token } = await this.authorize(id, signal);
-      return this.accountDriver(account.provider).pullRequests(
-        account.origin,
-        token,
-        options,
-        signal,
-      );
+      if (account.provider === 'azure')
+        throw new ProviderError(
+          'PROVIDER_UNSUPPORTED',
+          'Use Azure DevOps pull-request browsing for this account.',
+        );
+      const driver =
+        account.provider === 'bitbucket'
+          ? this.bitbucket
+          : account.provider === 'gitlab'
+            ? this.gitlab
+            : this.github;
+      return driver.pullRequests(account.origin, token, options, signal);
     });
   }
   bitbucketPullDiff(id: string, input: ProviderBitbucketDiffOptions, signal?: AbortSignal) {
@@ -1703,7 +2116,39 @@ export class ProviderService {
           'PROVIDER_CLONE_URL',
           'Choose a canonical HTTPS repository URL for this provider account.',
         );
-      const { account, token } = await this.authorize(id, signal, new URL(parsed.data).origin);
+      const candidate = (await this.load()).find((item) => item.id === id);
+      if (!candidate)
+        throw new ProviderError(
+          'PROVIDER_ACCOUNT',
+          'This provider account is no longer connected.',
+        );
+      if (candidate.provider === 'azure') {
+        if (!providerAzureCloneUrlSchema.safeParse(parsed.data).success)
+          throw new ProviderError(
+            'PROVIDER_CLONE_URL',
+            'Choose a canonical Azure DevOps HTTPS repository URL.',
+          );
+        const prefix = `${candidate.origin}/`;
+        if (!parsed.data.startsWith(prefix))
+          throw new ProviderError(
+            'PROVIDER_CLONE_URL',
+            'The repository URL does not match this Azure DevOps organization.',
+          );
+        const rest = parsed.data.slice(prefix.length).split('/');
+        if (rest.length !== 3 || rest[1] !== '_git')
+          throw new ProviderError(
+            'PROVIDER_CLONE_URL',
+            'The repository URL does not match this Azure DevOps organization.',
+          );
+      } else if (!parsed.data.endsWith('.git') || parsed.data.includes('/_git/')) {
+        throw new ProviderError(
+          'PROVIDER_CLONE_URL',
+          'Choose a canonical HTTPS repository URL for this provider account.',
+        );
+      }
+      const expectedOrigin =
+        candidate.provider === 'azure' ? candidate.origin : new URL(parsed.data).origin;
+      const { account, token } = await this.authorize(id, signal, expectedOrigin);
       const parts = new URL(parsed.data).pathname.split('/');
       if (account.provider === 'bitbucket-dc') {
         if (parts.length !== 4 || parts[1] !== 'scm')
@@ -1711,7 +2156,11 @@ export class ProviderService {
             'PROVIDER_CLONE_URL',
             'Choose a canonical Bitbucket Data Center HTTPS URL (/scm/PROJECT/repo.git).',
           );
-      } else if (account.provider !== 'gitlab' && parts.length !== 3)
+      } else if (
+        account.provider !== 'gitlab' &&
+        account.provider !== 'azure' &&
+        parts.length !== 3
+      )
         throw new ProviderError(
           'PROVIDER_CLONE_URL',
           'Choose a repository URL with one workspace or owner and repository name.',
@@ -1723,9 +2172,11 @@ export class ProviderService {
             ? account.authentication === 'pkce'
               ? 'x-token-auth'
               : 'x-bitbucket-api-token-auth'
-            : account.authentication === 'pkce'
-              ? 'oauth2'
-              : account.login,
+            : account.provider === 'azure'
+              ? 'pat'
+              : account.authentication === 'pkce'
+                ? 'oauth2'
+                : account.login,
         password: token,
       });
       if (!credential.success) throw new ProviderCredentialError('CREDENTIAL_INVALID');

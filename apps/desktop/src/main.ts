@@ -32,6 +32,7 @@ import type { CrashReports } from './crash-reports.js';
 import { BitbucketProvider } from './bitbucket-provider.js';
 import { BitbucketOAuth } from './bitbucket-oauth.js';
 import { BitbucketDcProvider } from './bitbucket-dc-provider.js';
+import { AzureDevOpsProvider } from './azure-provider.js';
 import {
   app,
   BrowserWindow,
@@ -64,6 +65,7 @@ import {
   serviceResponseSchema,
   providerAccountsSchema,
   deviceChallengeSchema,
+  isAzureRequest,
   resultSchema,
   nativeAppearanceMode,
   resolveAppearance,
@@ -232,6 +234,7 @@ function getProviders() {
     new BitbucketProvider(fetchProvider),
     new BitbucketOAuth(fetchProvider),
     new BitbucketDcProvider(fetchProvider),
+    new AzureDevOpsProvider(fetchProvider),
   ));
 }
 function getAiService() {
@@ -1507,11 +1510,17 @@ export function startDesktop(
           request.method === 'providerDeviceStart' ||
           request.method === 'providerDevicePoll' ||
           request.method === 'providerDeviceCancel' ||
-          request.method === 'providerDeviceOpen'
+          request.method === 'providerDeviceOpen' ||
+          isAzureRequest(request)
         ) {
           providers = getProviders();
           const controller = new AbortController();
           providerRequests.set(request.id, controller);
+
+          if (isAzureRequest(request))
+            return resultSchema.parse(
+              await providers.handleAzureRequest(request, controller.signal),
+            );
 
           if (
             request.method === 'mergeDraftRead' ||
@@ -2654,7 +2663,8 @@ export function startDesktop(
           request.method === 'providerDeviceStart' ||
           request.method === 'providerDevicePoll' ||
           request.method === 'providerDeviceCancel' ||
-          request.method === 'providerDeviceOpen'
+          request.method === 'providerDeviceOpen' ||
+          isAzureRequest(request)
         ) {
           if (
             (error instanceof ProviderError && error.code === 'CANCELLED') ||
