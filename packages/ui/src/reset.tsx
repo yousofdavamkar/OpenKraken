@@ -2,13 +2,15 @@ import { CommandButton } from './commands.js';
 import { useEffect, useRef, useState } from 'react';
 import type { ResetPreview, ResetSelection, Snapshot } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
-function ResetDialog({
+export function ResetDialog({
   snapshot,
   selected,
+  initialMode = 'soft',
   close,
 }: {
   snapshot: Snapshot;
   selected?: string;
+  initialMode?: ResetSelection['mode'];
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -16,7 +18,7 @@ function ResetDialog({
     (ref) => ref.objectType === 'commit' || ref.peeledType === 'commit',
   );
   const [target, setTarget] = useState(selected ?? choices[0]?.peeled ?? choices[0]?.target ?? '');
-  const [mode, setMode] = useState<ResetSelection['mode']>('soft');
+  const [mode, setMode] = useState<ResetSelection['mode']>(initialMode);
   const [preview, setPreview] = useState<ResetPreview>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');

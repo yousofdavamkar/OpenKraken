@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Ref } from '@openkraken/ipc-contract';
+import { pointerMenuPoint, type MenuPoint } from './context-menu.js';
 import { groupRefBadges } from './history-model.js';
 
 const PREVIEW_LIMIT = 3;
@@ -9,28 +10,45 @@ export function CommitBadges({
   refs,
   oid,
   open,
+  onBadgeContextMenu,
 }: {
   refs: readonly Ref[];
   oid: string;
   open: (opener: HTMLButtonElement) => void;
+  onBadgeContextMenu?: (reference: Ref, point?: MenuPoint) => void;
 }) {
   const { badges, overflow } = useMemo(() => groupRefBadges(refs, PREVIEW_LIMIT), [refs]);
+  const refByName = useMemo(() => new Map(refs.map((ref) => [ref.name, ref])), [refs]);
   const count = refs.length;
-  const preview = badges.map((badge) => (
-    <b
-      className={`badge ${badge.kind}`}
-      key={badge.kind + badge.label}
-      title={
-        badge.names.join('\n') +
-        (badge.nameCount > badge.names.length
-          ? `\n… ${badge.nameCount - badge.names.length} more references`
-          : '')
-      }
-    >
-      {badge.label}
-      {badge.nameCount > 1 ? ` (${badge.nameCount})` : ''}
-    </b>
-  ));
+  const preview = badges.map((badge) => {
+    const primary =
+      badge.names
+        .map((name) => refByName.get(name))
+        .find((ref): ref is Ref => ref?.kind === 'local') ??
+      badge.names.map((name) => refByName.get(name)).find((ref): ref is Ref => !!ref);
+    return (
+      <b
+        className={`badge ${badge.kind}`}
+        key={badge.kind + badge.label}
+        data-badge-reference={primary?.name}
+        title={
+          badge.names.join('\n') +
+          (badge.nameCount > badge.names.length
+            ? `\n… ${badge.nameCount - badge.names.length} more references`
+            : '')
+        }
+        onContextMenu={(event) => {
+          if (!primary || !onBadgeContextMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onBadgeContextMenu(primary, pointerMenuPoint(event));
+        }}
+      >
+        {badge.label}
+        {badge.nameCount > 1 ? ` (${badge.nameCount})` : ''}
+      </b>
+    );
+  });
   if (!overflow) return <>{preview}</>;
   return (
     <span className="commit-ref-summary">

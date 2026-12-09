@@ -1,8 +1,25 @@
 import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { defaultRangeExtractor, measureElement, useVirtualizer } from '@tanstack/react-virtual';
-import type { Ref, Snapshot } from '@openkraken/ipc-contract';
+import type { Ref, Snapshot, WorkingState } from '@openkraken/ipc-contract';
+import {
+  elementMenuPoint,
+  isContextMenuKey,
+  openContextMenu,
+  pointerMenuPoint,
+  referenceContextTarget,
+  toggleHideRef,
+  togglePinRef,
+  toggleSoloRef,
+  type MenuPoint,
+} from './context-menu.js';
+import { IntegrationDialog } from './integration.js';
 import { RefControls } from './ref-controls.js';
-import { ReferenceActions, ReferenceDialog, type ReferenceReview } from './references.js';
+import {
+  executeReference,
+  ReferenceActions,
+  ReferenceDialog,
+  type ReferenceReview,
+} from './references.js';
 import { referenceDragProps } from './reference-drop.js';
 import { blockStart, blockLength, groupReferences, referenceGroups } from './reference-list.js';
 import { useRepository } from './store.js';
@@ -11,6 +28,7 @@ import { useRepository } from './store.js';
 const headingHeightEstimate = 28;
 const rowHeightEstimate = 26;
 type ReviewHandler = (review: ReferenceReview) => void;
+type ReferenceMenuHandler = (reference: Ref, point?: MenuPoint) => void;
 type Collapse = { collapsed: ReadonlySet<Ref['kind']>; toggle: (kind: Ref['kind']) => void };
 
 function ReferenceRow({
@@ -18,8 +36,10 @@ function ReferenceRow({
   snapshot,
   busy,
   onReview,
+  onContextMenu,
 }: {
   onReview: ReviewHandler;
+  onContextMenu: ReferenceMenuHandler;
   reference: Ref;
   snapshot: Snapshot;
   busy: boolean;
@@ -30,6 +50,16 @@ function ReferenceRow({
       data-reference-name={reference.name}
       {...referenceDragProps(reference, snapshot.repository.id, busy)}
       title={`${reference.name}\n${reference.target}`}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onContextMenu(reference, pointerMenuPoint(event));
+      }}
+      onKeyDown={(event) => {
+        if (!isContextMenuKey(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onContextMenu(reference, elementMenuPoint(event.currentTarget));
+      }}
     >
       <div className="ref-label">
         <span>
@@ -84,6 +114,7 @@ function VirtualReferences({
   reviewedName,
   onFilterFocus,
   onReview,
+  onContextMenu,
   collapse,
 }: {
   snapshot: Snapshot;
@@ -91,6 +122,7 @@ function VirtualReferences({
   reviewedName?: string;
   onFilterFocus: () => void;
   onReview: ReviewHandler;
+  onContextMenu: ReferenceMenuHandler;
   collapse: Collapse;
 }) {
   const [query, setQuery] = useState('');
@@ -184,7 +216,13 @@ function VirtualReferences({
           aria-posinset={section.firstPosition + index - section.from}
           aria-setsize={list.listed}
         >
-          <ReferenceRow reference={reference} snapshot={snapshot} busy={busy} onReview={onReview} />
+          <ReferenceRow
+            reference={reference}
+            snapshot={snapshot}
+            busy={busy}
+            onReview={onReview}
+            onContextMenu={onContextMenu}
+          />
         </div>,
       );
     }
@@ -260,6 +298,13 @@ export function ReferenceSidebar() {
 function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boolean }) {
   const aside = useRef<HTMLElement>(null);
   const [review, setReview] = useState<ReferenceReview>();
+  const [integration, setIntegration] = useState<{
+    snapshot: Snapshot;
+    state: WorkingState;
+    selected: string;
+    initialKind: 'merge' | 'rebase';
+  }>();
+  const [menuError, setMenuError] = useState<string>();
   const present = useMemo(
     () => !review || snapshot.refs.some((ref) => ref.name === review.reference.name),
     [snapshot.refs, review],
@@ -277,6 +322,75 @@ function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boole
     }
     setReview(undefined);
   }
+  const openReferenceMenu: ReferenceMenuHandler = (reference, point) => {
+    const repoId = snapshot.repository.id;
+    const { workingState } = useRepository.getState();
+    const target = referenceContextTarget(reference, snapshot, workingState, busy);
+    void openContextMenu(target, point).then((action) => {
+      if (!action) return;
+      const current = useRepository.getState();
+      const liveBusy = current.syncing ? false : !!current.busy;
+      if (!current.snapshot || current.snapshot.repository.id !== repoId || liveBusy) return;
+      const liveRef = current.snapshot.refs.find((item) => item.name === reference.name);
+      if (!liveRef) return;
+      if (action === 'reference.checkout') {
+        if (liveRef.kind !== 'local' || liveRef.isHead || current.snapshot.repository.isBare)
+          return;
+        setMenuError(undefined);
+        void executeReference(repoId, {
+          action: 'checkoutBranch',
+          name: liveRef.shortName,
+          expected: liveRef.target,
+        }).catch((error: unknown) =>
+          setMenuError(error instanceof Error ? error.message : String(error)),
+        );
+        return;
+      }
+      if (action === 'reference.mergeIntoHead' || action === 'reference.rebaseHeadOnto') {
+        const ws = current.workingState;
+        if (
+          current.snapshot.repository.isBare ||
+          !ws?.head.oid ||
+          (ws.operation && ws.operation.kind !== 'none') ||
+          liveRef.isHead ||
+          liveRef.kind === 'stash'
+        )
+          return;
+        setIntegration({
+          snapshot: current.snapshot,
+          state: ws,
+          selected: liveRef.peeled ?? liveRef.target,
+          initialKind: action === 'reference.mergeIntoHead' ? 'merge' : 'rebase',
+        });
+        return;
+      }
+      if (action === 'reference.rename') {
+        if (liveRef.kind === 'local') setReview({ action: 'renameBranch', reference: liveRef });
+        return;
+      }
+      if (action === 'reference.setUpstream') {
+        if (liveRef.kind === 'local') setReview({ action: 'setUpstream', reference: liveRef });
+        return;
+      }
+      if (action === 'reference.delete') {
+        if (liveRef.kind === 'local' && !liveRef.isHead)
+          setReview({ action: 'deleteBranch', reference: liveRef });
+        else if (liveRef.kind === 'tag') setReview({ action: 'deleteTag', reference: liveRef });
+        return;
+      }
+      if (action === 'reference.toggleHide') {
+        void current.setView(toggleHideRef(current.snapshot.view, liveRef.name));
+        return;
+      }
+      if (action === 'reference.toggleSolo') {
+        void current.setView(toggleSoloRef(current.snapshot.view, liveRef.name));
+        return;
+      }
+      if (action === 'reference.togglePin' && liveRef.kind !== 'stash') {
+        void current.setView(togglePinRef(current.snapshot.view, liveRef.name));
+      }
+    });
+  };
   const [collapsed, setCollapsed] = useState<ReadonlySet<Ref['kind']>>(new Set());
   const collapse: Collapse = {
     collapsed,
@@ -295,6 +409,11 @@ function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boole
       <h2>
         References <span>{snapshot.refs.length}</span>
       </h2>
+      {menuError && (
+        <p role="alert" className="error">
+          {menuError}
+        </p>
+      )}
       {(snapshot.view.hiddenRefs.length > 0 ||
         snapshot.view.soloRef ||
         snapshot.view.pinnedRef) && (
@@ -319,6 +438,7 @@ function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boole
           reviewedName={review?.reference.name}
           onFilterFocus={() => setFilterUsed(true)}
           onReview={setReview}
+          onContextMenu={openReferenceMenu}
           collapse={collapse}
         />
       ) : (
@@ -335,6 +455,7 @@ function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boole
                     snapshot={snapshot}
                     busy={busy}
                     onReview={setReview}
+                    onContextMenu={openReferenceMenu}
                   />
                 ))}
               </div>
@@ -349,6 +470,9 @@ function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boole
           target={review.reference.target}
           close={closeReview}
         />
+      )}
+      {integration && (
+        <IntegrationDialog {...integration} close={() => setIntegration(undefined)} />
       )}
     </aside>
   );

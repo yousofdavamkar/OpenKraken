@@ -1,6 +1,6 @@
 import type { GraphView, Ref } from '@openkraken/ipc-contract';
 import { useRepository } from './store.js';
-import { soloRefView } from './history-model.js';
+import { toggleHideRef, togglePinRef, toggleSoloRef } from './context-menu.js';
 
 export function RefControls({ reference }: { reference: Ref }) {
   const { snapshot, busy: active, syncing, setView } = useRepository();
@@ -20,16 +20,7 @@ export function RefControls({ reference }: { reference: Ref }) {
         aria-label={`Hide ${reference.name}`}
         title={hidden ? 'Show' : 'Hide'}
         aria-pressed={hidden}
-        onClick={() =>
-          change({
-            ...view,
-            hiddenRefs: hidden
-              ? view.hiddenRefs.filter((r) => r !== name)
-              : [...view.hiddenRefs, name],
-            soloRef: solo ? undefined : view.soloRef,
-            pinnedRef: !hidden && pinned ? undefined : view.pinnedRef,
-          })
-        }
+        onClick={() => change(toggleHideRef(view, name))}
       >
         {hidden ? 'Show' : 'Hide'}
       </button>
@@ -38,17 +29,7 @@ export function RefControls({ reference }: { reference: Ref }) {
         aria-label={`Solo ${reference.name}`}
         title="Solo"
         aria-pressed={solo}
-        onClick={() =>
-          change(
-            solo
-              ? {
-                  ...view,
-                  soloRef: undefined,
-                  hiddenRefs: view.hiddenRefs.filter((ref) => ref !== name),
-                }
-              : soloRefView(view, name),
-          )
-        }
+        onClick={() => change(toggleSoloRef(view, name))}
       >
         Solo
       </button>
@@ -58,14 +39,7 @@ export function RefControls({ reference }: { reference: Ref }) {
           aria-label={`Pin ${reference.name}`}
           title="Pin"
           aria-pressed={pinned}
-          onClick={() =>
-            change({
-              ...view,
-              pinnedRef: pinned ? undefined : name,
-              hiddenRefs: view.hiddenRefs.filter((r) => r !== name),
-              soloRef: view.soloRef && !solo ? undefined : view.soloRef,
-            })
-          }
+          onClick={() => change(togglePinRef(view, name))}
         >
           Pin
         </button>

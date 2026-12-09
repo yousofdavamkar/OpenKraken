@@ -1,11 +1,22 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  elementMenuPoint,
+  isContextMenuKey,
+  openContextMenu,
+  pointerMenuPoint,
+  type MenuPoint,
+} from './context-menu.js';
 const FileComparisonDialog = lazy(() =>
   import('./file-comparison.js').then((module) => ({ default: module.FileComparisonDialog })),
 );
-import type { CommitFiles } from '@openkraken/ipc-contract';
+import type { ChangedFile, CommitFiles } from '@openkraken/ipc-contract';
 export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string }) {
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<{
+    pathBytes: string;
+    initialHistory?: boolean;
+    initialBlame?: boolean;
+  }>();
   const [data, setData] = useState<CommitFiles>();
   const [parent, setParent] = useState<string>();
   const [error, setError] = useState('');
@@ -37,6 +48,26 @@ export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string 
     estimateSize: () => 36,
     overscan: 5,
   });
+  const openFileMenu = (file: ChangedFile, point?: MenuPoint) => {
+    const canBlame = file.status !== 'deleted' && !!file.newOid;
+    void openContextMenu(
+      {
+        kind: 'commitFile',
+        oid,
+        path: file.path,
+        hasParent: !!data?.parent,
+        canBlame,
+      },
+      point,
+    ).then((action) => {
+      if (!action) return;
+      if (action === 'commitFile.compare') setSelected({ pathBytes: file.pathBytes });
+      else if (action === 'commitFile.fileHistory')
+        setSelected({ pathBytes: file.pathBytes, initialHistory: true });
+      else if (action === 'commitFile.blame' && canBlame)
+        setSelected({ pathBytes: file.pathBytes, initialBlame: true });
+    });
+  };
   return (
     <section aria-label="Commit file changes">
       <h3>Changed files{data && ` · ${data.files.length}`}</h3>
@@ -84,6 +115,7 @@ export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string 
                   <li
                     key={file.pathBytes}
                     className="commit-file-row"
+                    data-commit-file={file.path}
                     style={{
                       position: 'absolute',
                       top: row.start,
@@ -91,11 +123,21 @@ export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string 
                       width: '100%',
                     }}
                     title={label}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      openFileMenu(file, pointerMenuPoint(event));
+                    }}
+                    onKeyDown={(event) => {
+                      if (!isContextMenuKey(event)) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      openFileMenu(file, elementMenuPoint(event.currentTarget));
+                    }}
                   >
                     <span className="file-change-kind">{file.status}</span>
                     <button
                       aria-label={`Compare ${file.path}`}
-                      onClick={() => setSelected(file.pathBytes)}
+                      onClick={() => setSelected({ pathBytes: file.pathBytes })}
                     >
                       <code>{label}</code>
                     </button>
@@ -112,12 +154,16 @@ export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string 
         </>
       )}
       {selected && data && (
-        <FileComparisonDialog
-          key={`${data.parent}:${selected}`}
-          repoId={repoId}
-          options={{ commit: oid, parent: data.parent, pathBytes: selected }}
-          onClose={() => setSelected(undefined)}
-        />
+        <Suspense fallback={<p role="status">Opening comparison…</p>}>
+          <FileComparisonDialog
+            key={`${data.parent}:${selected.pathBytes}:${selected.initialHistory ? 'h' : ''}:${selected.initialBlame ? 'b' : ''}`}
+            repoId={repoId}
+            options={{ commit: oid, parent: data.parent, pathBytes: selected.pathBytes }}
+            initialHistory={selected.initialHistory}
+            initialBlame={selected.initialBlame}
+            onClose={() => setSelected(undefined)}
+          />
+        </Suspense>
       )}
     </section>
   );

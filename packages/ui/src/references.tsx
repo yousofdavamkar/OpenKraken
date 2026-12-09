@@ -2,7 +2,7 @@ import { CommandButton } from './commands.js';
 import { useEffect, useRef, useState } from 'react';
 import type { Ref, ReferenceOptions } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
-async function executeReference(repoId: string, options: ReferenceOptions) {
+export async function executeReference(repoId: string, options: ReferenceOptions) {
   if (useRepository.getState().syncing) await waitForBackground();
   if (useRepository.getState().snapshot?.repository.id !== repoId) return false;
   if (useRepository.getState().busy) return false;

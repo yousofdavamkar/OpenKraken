@@ -7,25 +7,63 @@ import {
   navigationTarget,
   refsByTarget,
   refNavigationTargets,
+  type DisplayCommit,
 } from './history-model.js';
 import { AuthorAvatar, useVisibleAvatars } from './avatars.js';
 import { CommandButton } from './commands.js';
 import { useRepository } from './store.js';
 import { useTheme } from './theme.js';
 import { CommitBadges, CommitReferencesDialog } from './commit-references.js';
-import type { Ref } from '@openkraken/ipc-contract';
 import {
+  elementMenuPoint,
+  isContextMenuKey,
+  openContextMenu,
+  pointerMenuPoint,
+  referenceContextTarget,
+  toggleHideRef,
+  togglePinRef,
+  toggleSoloRef,
+  type MenuPoint,
+} from './context-menu.js';
+import { IntegrationDialog } from './integration.js';
+import { RebaseDialog } from './interactive-rebase.js';
+import { executeReference, ReferenceDialog } from './references.js';
+import { ResetDialog } from './reset.js';
+import { GraphMinimap, loadMinimapVisible, saveMinimapVisible } from './graph-minimap.js';
+import type {
+  Ref,
+  ResetSelection,
+  Snapshot,
+  StartOperation,
+  WorkingState,
+} from '@openkraken/ipc-contract';
+import {
+  allColumnLabels,
   clampColumn,
+  columnHeadings,
+  columnKeys,
   columnLabels,
   columnLimits,
   columnStep,
+  defaultColumnLayout,
   defaultColumnWidths,
+  graphColumnOffset,
   gridColumns,
-  loadColumnWidths,
-  saveColumnWidths,
+  hasRefConnector,
+  isColumnKey,
+  isDefaultColumnLayout,
+  isHistoryColumnKey,
+  isReorderableColumn,
+  loadColumnLayout,
+  moveColumn,
+  reorderColumn,
+  saveColumnLayout,
+  toggleColumnVisibility,
   totalColumnsWidth,
+  visibleColumns,
   type ColumnKey,
-  type ColumnWidths,
+  type ColumnLayout,
+  type HistoryColumnKey,
 } from './history-columns.js';
 const noRefs: Ref[] = [];
 const storage = () => {
@@ -35,6 +73,27 @@ const storage = () => {
     return undefined;
   }
 };
+
+function hitTestColumnHeader(
+  container: HTMLDivElement | null,
+  clientX: number,
+): HistoryColumnKey | undefined {
+  if (!container) return undefined;
+  const headers = [...container.querySelectorAll<HTMLElement>('[data-column-key]')];
+  if (!headers.length) return undefined;
+  for (const header of headers) {
+    const rect = header.getBoundingClientRect();
+    if (clientX >= rect.left && clientX <= rect.right) {
+      const key = header.dataset.columnKey;
+      if (isHistoryColumnKey(key)) return key;
+    }
+  }
+  const first = headers[0]!;
+  const last = headers[headers.length - 1]!;
+  const edgeKey =
+    clientX < first.getBoundingClientRect().left ? first.dataset.columnKey : last.dataset.columnKey;
+  return isHistoryColumnKey(edgeKey) ? edgeKey : undefined;
+}
 
 /** A vertical separator that resizes the column before it, by pointer or keyboard. */
 function ColumnResizer({
@@ -63,6 +122,7 @@ function ColumnResizer({
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
+        event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = { x: event.clientX, width };
       }}
@@ -139,43 +199,139 @@ export function History() {
   const busy = syncing ? undefined : active;
   const viewport = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
-    search = useRef<HTMLInputElement>(null);
+    search = useRef<HTMLInputElement>(null),
+    columnHead = useRef<HTMLDivElement>(null),
+    columnsAnchor = useRef<HTMLDivElement>(null),
+    columnsButton = useRef<HTMLButtonElement>(null),
+    headerButtons = useRef(new Map<HistoryColumnKey, HTMLButtonElement>()),
+    columnDrag = useRef<{ source: HistoryColumnKey; startX: number; active: boolean }>(undefined);
   const [bounds, setBounds] = useState({ width: 500, height: 400 });
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [dragColumn, setDragColumn] = useState<{
+    source: HistoryColumnKey;
+    over?: HistoryColumnKey;
+    active: boolean;
+  }>();
+  const [showMinimap, setShowMinimap] = useState(() => {
+    const store = storage();
+    return store ? loadMinimapVisible(store) : false;
+  });
   const [references, setReferences] = useState<{
     repoId: string;
     oid: string;
     opener: HTMLButtonElement;
   }>();
+  const [refDialog, setRefDialog] = useState<{
+    repoId: string;
+    action:
+      'createBranch' | 'createTag' | 'renameBranch' | 'setUpstream' | 'deleteBranch' | 'deleteTag';
+    target: string;
+    reference?: Ref;
+  }>();
+  const [integrationDialog, setIntegrationDialog] = useState<{
+    repoId: string;
+    snapshot: Snapshot;
+    state: WorkingState;
+    selected: string;
+    initialKind: StartOperation['kind'];
+  }>();
+  const [resetDialog, setResetDialog] = useState<{
+    repoId: string;
+    snapshot: Snapshot;
+    selected: string;
+    initialMode: ResetSelection['mode'];
+  }>();
+  const [rebaseDialog, setRebaseDialog] = useState<{
+    repoId: string;
+    snapshot: Snapshot;
+    selected: string;
+  }>();
+  const [menuError, setMenuError] = useState<string>();
+  const repoId = snapshot?.repository.id;
   useEffect(() => {
-    setReferences((current) => (current?.repoId === snapshot?.repository.id ? current : undefined));
-  }, [snapshot?.repository.id]);
+    setReferences((current) => (current?.repoId === repoId ? current : undefined));
+    setRefDialog((current) => (current?.repoId === repoId ? current : undefined));
+    setIntegrationDialog((current) => (current?.repoId === repoId ? current : undefined));
+    setResetDialog((current) => (current?.repoId === repoId ? current : undefined));
+    setRebaseDialog((current) => (current?.repoId === repoId ? current : undefined));
+    setMenuError(undefined);
+    setColumnsOpen(false);
+  }, [repoId]);
+  useEffect(() => {
+    if (!columnsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !columnsAnchor.current?.contains(event.target))
+        setColumnsOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setColumnsOpen(false);
+      columnsButton.current?.focus();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [columnsOpen]);
   const closeReferences = () => {
     setReferences(undefined);
     if (references?.opener.isConnected) references.opener.focus({ preventScroll: true });
     else viewport.current?.focus({ preventScroll: true });
   };
-  const repoId = snapshot?.repository.id;
-  const [widths, setWidths] = useState<ColumnWidths>(defaultColumnWidths);
-  const widthsRef = useRef(widths);
-  widthsRef.current = widths;
+  const [columnLayout, setColumnLayout] = useState<ColumnLayout>(defaultColumnLayout);
+  const columnLayoutRef = useRef(columnLayout);
+  columnLayoutRef.current = columnLayout;
   useLayoutEffect(() => {
     const store = storage();
-    setWidths(repoId && store ? loadColumnWidths(repoId, store) : defaultColumnWidths);
+    setColumnLayout(repoId && store ? loadColumnLayout(repoId, store) : defaultColumnLayout());
   }, [repoId]);
-  const resize = (column: ColumnKey, width: number) =>
-    setWidths((current) => ({ ...current, [column]: clampColumn(column, width) }));
-  const commitWidths = () => {
+  const commitColumns = () => {
     const store = storage();
-    if (repoId && store) saveColumnWidths(repoId, widthsRef.current, store);
+    if (repoId && store) saveColumnLayout(repoId, columnLayoutRef.current, store);
   };
-  const REFS_WIDTH = widths.refs;
+  const applyColumnLayout = (next: ColumnLayout) => {
+    columnLayoutRef.current = next;
+    setColumnLayout(next);
+    const store = storage();
+    if (repoId && store) saveColumnLayout(repoId, next, store);
+  };
+  const resize = (column: ColumnKey, width: number) =>
+    setColumnLayout((current) => {
+      const next = {
+        ...current,
+        widths: { ...current.widths, [column]: clampColumn(column, width) },
+      };
+      columnLayoutRef.current = next;
+      return next;
+    });
+  const reorder = (source: HistoryColumnKey, target: HistoryColumnKey) => {
+    const nextOrder = reorderColumn(columnLayoutRef.current.order, source, target);
+    applyColumnLayout({ ...columnLayoutRef.current, order: nextOrder });
+  };
+  const move = (column: HistoryColumnKey, direction: -1 | 1) => {
+    const nextOrder = moveColumn(
+      columnLayoutRef.current.order,
+      columnLayoutRef.current.hidden,
+      column,
+      direction,
+    );
+    applyColumnLayout({ ...columnLayoutRef.current, order: nextOrder });
+    requestAnimationFrame(() => headerButtons.current.get(column)?.focus({ preventScroll: true }));
+  };
+  const visible = useMemo(() => visibleColumns(columnLayout), [columnLayout]);
+  const widths = columnLayout.widths;
   const graphWidth = Math.max(80, maxColumns * LANE_WIDTH + GRAPH_PADDING * 2);
-  const totalWidth = totalColumnsWidth(widths, graphWidth);
-  const columns = gridColumns(widths, graphWidth);
-  // The Canvas covers only the graph column, which starts after the reference column.
-  const graphScroll = Math.max(0, scroll.left - REFS_WIDTH);
-  const canvasLeft = Math.max(0, REFS_WIDTH - scroll.left);
+  const totalWidth = totalColumnsWidth(widths, graphWidth, columnLayout);
+  const columns = gridColumns(widths, graphWidth, columnLayout);
+  const graphOffset = graphColumnOffset(visible, widths, graphWidth, bounds.width);
+  const showRefConnector = hasRefConnector(visible);
+  // The Canvas covers only the graph column, positioned at its offset from the row start.
+  const graphScroll = Math.max(0, scroll.left - graphOffset);
+  const canvasLeft = Math.max(0, graphOffset - scroll.left);
   const canvasWidth = Math.min(
     Math.max(0, bounds.width - canvasLeft),
     Math.max(0, graphWidth - graphScroll),
@@ -262,8 +418,192 @@ export function History() {
     if (index === focused) virtual.scrollToIndex(index, { align: 'auto' });
     state.select(rows[index]!.oid, 'single', index);
   }
+  function openCommitMenu(commit: DisplayCommit, point?: MenuPoint) {
+    if (!snapshot || commit.kind !== 'commit') return;
+    const currentRepoId = snapshot.repository.id;
+    const ws = useRepository.getState().workingState;
+    const canOperate =
+      !busy &&
+      !snapshot.repository.isBare &&
+      !!ws?.head.oid &&
+      (!ws.operation || ws.operation.kind === 'none');
+    void openContextMenu(
+      {
+        kind: 'commit',
+        oid: commit.oid,
+        isHead: snapshot.repository.head.oid === commit.oid,
+        hasParent: commit.parents.length > 0,
+        canCreateRef: !busy,
+        canIntegrate: canOperate,
+        canReset: canOperate,
+        canRebase: canOperate,
+      },
+      point,
+    ).then((action) => {
+      if (!action) return;
+      const current = useRepository.getState();
+      if (!current.snapshot || current.snapshot.repository.id !== currentRepoId) return;
+      const liveBusy = current.syncing ? false : !!current.busy;
+      if (action === 'commit.viewDetails') {
+        current.setDetail(commit);
+        return;
+      }
+      if (action === 'commit.copySha' || liveBusy) return;
+      if (action === 'commit.createBranch') {
+        setRefDialog({ repoId: currentRepoId, action: 'createBranch', target: commit.oid });
+        return;
+      }
+      if (action === 'commit.createTag') {
+        setRefDialog({ repoId: currentRepoId, action: 'createTag', target: commit.oid });
+        return;
+      }
+      const liveWs = current.workingState;
+      const liveCanOperate =
+        !current.snapshot.repository.isBare &&
+        !!liveWs?.head.oid &&
+        (!liveWs.operation || liveWs.operation.kind === 'none');
+      if (!liveCanOperate || !liveWs) return;
+      if (action === 'commit.cherryPick' || action === 'commit.revert') {
+        setIntegrationDialog({
+          repoId: currentRepoId,
+          snapshot: current.snapshot,
+          state: liveWs,
+          selected: commit.oid,
+          initialKind: action === 'commit.cherryPick' ? 'cherry-pick' : 'revert',
+        });
+        return;
+      }
+      if (
+        action === 'commit.resetSoft' ||
+        action === 'commit.resetMixed' ||
+        action === 'commit.resetHard'
+      ) {
+        setResetDialog({
+          repoId: currentRepoId,
+          snapshot: current.snapshot,
+          selected: commit.oid,
+          initialMode:
+            action === 'commit.resetHard'
+              ? 'hard'
+              : action === 'commit.resetMixed'
+                ? 'mixed'
+                : 'soft',
+        });
+        return;
+      }
+      if (action === 'commit.interactiveRebase') {
+        setRebaseDialog({
+          repoId: currentRepoId,
+          snapshot: current.snapshot,
+          selected: commit.oid,
+        });
+      }
+    });
+  }
+  function openBadgeMenu(reference: Ref, point?: MenuPoint) {
+    if (!snapshot) return;
+    const currentRepoId = snapshot.repository.id;
+    const ws = useRepository.getState().workingState;
+    const target = referenceContextTarget(reference, snapshot, ws, !!busy);
+    void openContextMenu(target, point).then((action) => {
+      if (!action) return;
+      const current = useRepository.getState();
+      const liveBusy = current.syncing ? false : !!current.busy;
+      if (!current.snapshot || current.snapshot.repository.id !== currentRepoId || liveBusy) return;
+      const liveRef = current.snapshot.refs.find((item) => item.name === reference.name);
+      if (!liveRef) return;
+      if (action === 'reference.checkout') {
+        if (liveRef.kind !== 'local' || liveRef.isHead || current.snapshot.repository.isBare)
+          return;
+        setMenuError(undefined);
+        void executeReference(currentRepoId, {
+          action: 'checkoutBranch',
+          name: liveRef.shortName,
+          expected: liveRef.target,
+        }).catch((error: unknown) =>
+          setMenuError(error instanceof Error ? error.message : String(error)),
+        );
+        return;
+      }
+      if (action === 'reference.mergeIntoHead' || action === 'reference.rebaseHeadOnto') {
+        const liveWs = current.workingState;
+        if (
+          current.snapshot.repository.isBare ||
+          !liveWs?.head.oid ||
+          (liveWs.operation && liveWs.operation.kind !== 'none') ||
+          liveRef.isHead ||
+          liveRef.kind === 'stash'
+        )
+          return;
+        setIntegrationDialog({
+          repoId: currentRepoId,
+          snapshot: current.snapshot,
+          state: liveWs,
+          selected: liveRef.peeled ?? liveRef.target,
+          initialKind: action === 'reference.mergeIntoHead' ? 'merge' : 'rebase',
+        });
+        return;
+      }
+      if (action === 'reference.rename') {
+        if (liveRef.kind === 'local')
+          setRefDialog({
+            repoId: currentRepoId,
+            action: 'renameBranch',
+            target: liveRef.target,
+            reference: liveRef,
+          });
+        return;
+      }
+      if (action === 'reference.setUpstream') {
+        if (liveRef.kind === 'local')
+          setRefDialog({
+            repoId: currentRepoId,
+            action: 'setUpstream',
+            target: liveRef.target,
+            reference: liveRef,
+          });
+        return;
+      }
+      if (action === 'reference.delete') {
+        if (liveRef.kind === 'local' && !liveRef.isHead)
+          setRefDialog({
+            repoId: currentRepoId,
+            action: 'deleteBranch',
+            target: liveRef.target,
+            reference: liveRef,
+          });
+        else if (liveRef.kind === 'tag')
+          setRefDialog({
+            repoId: currentRepoId,
+            action: 'deleteTag',
+            target: liveRef.target,
+            reference: liveRef,
+          });
+        return;
+      }
+      if (action === 'reference.toggleHide') {
+        void current.setView(toggleHideRef(current.snapshot.view, liveRef.name));
+        return;
+      }
+      if (action === 'reference.toggleSolo') {
+        void current.setView(toggleSoloRef(current.snapshot.view, liveRef.name));
+        return;
+      }
+      if (action === 'reference.togglePin' && liveRef.kind !== 'stash') {
+        void current.setView(togglePinRef(current.snapshot.view, liveRef.name));
+      }
+    });
+  }
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!snapshot || event.nativeEvent.isComposing) return;
+    if (isContextMenuKey(event)) {
+      const commit = focused >= 0 ? rows[focused] : undefined;
+      if (commit?.kind === 'commit') {
+        event.preventDefault();
+        openCommitMenu(commit, elementMenuPoint(document.getElementById(`commit-row-${focused}`)));
+      }
+      return;
+    }
     // Search hands focus here on Enter or Escape while the key may still be held.
     if (event.repeat && (event.key === 'Enter' || event.key === 'Escape')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
@@ -344,7 +684,60 @@ export function History() {
             {searching ? 'Cancel search' : 'Search all history'}
           </button>
         )}
+        <div className="column-options-anchor" ref={columnsAnchor}>
+          <button
+            ref={columnsButton}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={columnsOpen}
+            onClick={() => setColumnsOpen((open) => !open)}
+          >
+            Columns
+          </button>
+          {columnsOpen && (
+            <div className="column-options-popover" role="dialog" aria-label="History columns">
+              <p className="column-options-heading">Visible columns</p>
+              {columnKeys.map((key) => (
+                <label key={key} className="column-option">
+                  <input
+                    type="checkbox"
+                    checked={!columnLayout.hidden.includes(key)}
+                    onChange={() => applyColumnLayout(toggleColumnVisibility(columnLayout, key))}
+                  />
+                  {columnLabels[key]}
+                </label>
+              ))}
+              <p className="column-options-hint">Drag headers or press Alt+← / Alt+→ to reorder.</p>
+              <button
+                type="button"
+                disabled={isDefaultColumnLayout(columnLayout)}
+                onClick={() => applyColumnLayout(defaultColumnLayout())}
+              >
+                Reset columns
+              </button>
+            </div>
+          )}
+        </div>
+        <CommandButton
+          command="history.minimap"
+          aria-pressed={showMinimap}
+          onClick={() => {
+            setShowMinimap((current) => {
+              const next = !current;
+              const store = storage();
+              if (store) saveMinimapVisible(next, store);
+              return next;
+            });
+          }}
+        >
+          Minimap
+        </CommandButton>
       </div>
+      {menuError && (
+        <p role="alert" className="error">
+          {menuError}
+        </p>
+      )}
       {searchResults && (
         <div className="search-results" aria-label="All history results">
           <p>
@@ -366,6 +759,7 @@ export function History() {
         </div>
       )}
       <div
+        ref={columnHead}
         className="column-head graph-columns"
         style={{
           gridTemplateColumns: columns,
@@ -373,164 +767,278 @@ export function History() {
           transform: `translateX(${-scroll.left}px)`,
         }}
       >
-        {(
-          [
-            ['refs', 'BRANCH / TAG'],
-            [undefined, 'GRAPH'],
-            ['commit', 'COMMIT'],
-            [undefined, 'COMMIT MESSAGE'],
-            ['author', 'AUTHOR'],
-            ['date', 'DATE'],
-          ] as const
-        ).map(([column, label]) => (
-          <span key={label} className="column-title">
-            {label}
-            {column && (
-              <ColumnResizer
-                column={column}
-                width={widths[column]}
-                onResize={(width) => resize(column, width)}
-                onCommit={commitWidths}
-              />
-            )}
-          </span>
-        ))}
+        {visible.map((column) => {
+          const resizable = isColumnKey(column);
+          const reorderable = isReorderableColumn(column);
+          const dragging = dragColumn?.active && dragColumn.source === column;
+          const dropTarget =
+            dragColumn?.active && dragColumn.over === column && dragColumn.source !== column;
+          return (
+            <span
+              key={column}
+              data-column-key={column}
+              className={`column-title column-${column}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+            >
+              {reorderable ? (
+                <button
+                  type="button"
+                  ref={(element) => {
+                    if (element) headerButtons.current.set(column, element);
+                    else headerButtons.current.delete(column);
+                  }}
+                  className="column-header-button"
+                  aria-label={`${allColumnLabels[column]} column`}
+                  title="Drag or press Alt+Left / Alt+Right to reorder"
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    columnDrag.current = { source: column, startX: event.clientX, active: false };
+                  }}
+                  onPointerMove={(event) => {
+                    const current = columnDrag.current;
+                    if (!current) return;
+                    if (!current.active && Math.abs(event.clientX - current.startX) < 5) return;
+                    current.active = true;
+                    const over = hitTestColumnHeader(columnHead.current, event.clientX);
+                    setDragColumn({ source: current.source, over, active: true });
+                  }}
+                  onPointerUp={(event) => {
+                    const current = columnDrag.current;
+                    columnDrag.current = undefined;
+                    if (current?.active) {
+                      const over = hitTestColumnHeader(columnHead.current, event.clientX);
+                      if (over && over !== current.source) reorder(current.source, over);
+                    }
+                    setDragColumn(undefined);
+                  }}
+                  onLostPointerCapture={() => {
+                    columnDrag.current = undefined;
+                    setDragColumn(undefined);
+                  }}
+                  onKeyDown={(event) => {
+                    if (!event.altKey) return;
+                    if (event.key === 'ArrowLeft') {
+                      event.preventDefault();
+                      move(column, -1);
+                    } else if (event.key === 'ArrowRight') {
+                      event.preventDefault();
+                      move(column, 1);
+                    }
+                  }}
+                >
+                  {columnHeadings[column]}
+                </button>
+              ) : (
+                columnHeadings[column]
+              )}
+              {resizable && (
+                <ColumnResizer
+                  column={column}
+                  width={widths[column]}
+                  onResize={(width) => resize(column, width)}
+                  onCommit={commitColumns}
+                />
+              )}
+            </span>
+          );
+        })}
       </div>
       <div className="graph-viewport">
-        <canvas
-          ref={canvas}
-          data-testid="commit-graph"
-          aria-hidden="true"
-          className="graph-canvas"
-          style={{ left: canvasLeft, width: canvasWidth, height: bounds.height }}
-        />
-        <div
-          id="commit-history"
-          className="history-scroll"
-          ref={viewport}
-          role="grid"
-          aria-label="Commit history"
-          tabIndex={0}
-          aria-describedby="history-commit-count"
-          aria-rowcount={snapshot?.hasMore ? -1 : rows.length}
-          aria-colcount={6}
-          aria-multiselectable="true"
-          aria-activedescendant={activeVisible ? `commit-row-${focused}` : undefined}
-          onKeyDown={keyDown}
-          onScroll={(event) => {
-            const element = event.currentTarget;
-            setScroll({ top: element.scrollTop, left: element.scrollLeft });
-            if (
-              element.scrollTop > 0 &&
-              element.scrollHeight - element.scrollTop - element.clientHeight < 280 &&
-              !paging &&
-              !busy &&
-              !state.error
-            )
-              void state.loadMore();
-          }}
-        >
+        <div className="graph-viewport-stage">
+          <canvas
+            ref={canvas}
+            data-testid="commit-graph"
+            aria-hidden="true"
+            className="graph-canvas"
+            style={{ left: canvasLeft, width: canvasWidth, height: bounds.height }}
+          />
           <div
-            className="history-space"
-            style={{ height: virtual.getTotalSize(), minWidth: totalWidth }}
+            id="commit-history"
+            className="history-scroll"
+            ref={viewport}
+            role="grid"
+            aria-label="Commit history"
+            tabIndex={0}
+            aria-describedby="history-commit-count"
+            aria-rowcount={snapshot?.hasMore ? -1 : rows.length}
+            aria-colcount={visible.length}
+            aria-multiselectable="true"
+            aria-activedescendant={activeVisible ? `commit-row-${focused}` : undefined}
+            onKeyDown={keyDown}
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              setScroll({ top: element.scrollTop, left: element.scrollLeft });
+              if (
+                element.scrollTop > 0 &&
+                element.scrollHeight - element.scrollTop - element.clientHeight < 280 &&
+                !paging &&
+                !busy &&
+                !state.error
+              )
+                void state.loadMore();
+            }}
           >
-            {virtual.getVirtualItems().map((item) => {
-              const commit = rows[item.index]!;
-              const rowRefs = commitRefs?.get(commit.oid) ?? noRefs;
-              const lane = layout[item.index];
-              const connected = !!lane && (rowRefs.length > 0 || commit.isStash);
-              return (
-                <div
-                  id={`commit-row-${item.index}`}
-                  className={`commit-row graph-columns ${selected.has(commit.oid) ? 'selected' : ''} ${matching && !matching.has(commit.oid) ? 'dimmed' : ''}`}
-                  key={commit.oid}
-                  role="row"
-                  aria-selected={selected.has(commit.oid)}
-                  aria-rowindex={item.index + 1}
-                  data-oid={commit.oid}
-                  data-column={layout[item.index]?.column}
-                  style={
-                    {
-                      transform: `translateY(${item.start}px)`,
-                      gridTemplateColumns: columns,
-                      '--lane': lane
-                        ? graphColors[lane.colorIndex % graphColors.length]
-                        : undefined,
-                    } as CSSProperties
-                  }
-                  onClick={(event) => {
-                    state.select(
-                      commit.oid,
-                      event.shiftKey
-                        ? 'range'
-                        : event.ctrlKey || event.metaKey
-                          ? 'toggle'
-                          : 'single',
-                      item.index,
-                    );
-                    viewport.current?.focus({ preventScroll: true });
-                  }}
-                  onDoubleClick={() => state.setDetail(commit)}
-                >
-                  <span role="gridcell" className="commit-refs">
-                    <CommitBadges
-                      refs={rowRefs}
-                      oid={commit.oid}
-                      open={(opener) => {
-                        if (snapshot)
-                          setReferences({
-                            repoId: snapshot.repository.id,
-                            oid: commit.oid,
-                            opener,
-                          });
-                      }}
-                    />
-                    {commit.isStash && <b className="badge">stash</b>}
-                  </span>
-                  <span role="gridcell" className="graph-description">
-                    {connected && (
-                      <span
-                        className="ref-connector"
-                        aria-hidden="true"
-                        style={{
-                          left: REFS_WIDTH - 6,
-                          width: 6 + GRAPH_PADDING + lane.column * LANE_WIDTH,
-                        }}
-                      />
-                    )}
-                    <span className="sr-only">
-                      {commit.kind !== 'commit'
-                        ? commit.kind
-                        : commit.isStash
-                          ? 'Stash'
-                          : commit.parents.length > 1
-                            ? `Merge of ${commit.parents.length} parents`
-                            : `${commit.parents.length} parent`}
-                    </span>
-                  </span>
-                  <code role="gridcell">
-                    {commit.kind === 'commit' ? commit.oid.slice(0, 8) : commit.kind.toUpperCase()}
-                  </code>
-                  <span role="gridcell" className="commit-subject" title={commit.body}>
-                    {commit.summary || '(empty message)'}
-                  </span>
-                  <span role="gridcell" className="author" title={commit.author.email}>
-                    <AuthorAvatar name={commit.author.name} email={commit.author.email} />
-                    {commit.author.name}
-                  </span>
-                  <time role="gridcell">
-                    {commit.kind === 'commit'
-                      ? dateFormatter.format(commit.author.time * 1000)
-                      : ''}
-                  </time>
-                </div>
-              );
-            })}
+            <div
+              className="history-space"
+              style={{ height: virtual.getTotalSize(), minWidth: totalWidth }}
+            >
+              {virtual.getVirtualItems().map((item) => {
+                const commit = rows[item.index]!;
+                const rowRefs = commitRefs?.get(commit.oid) ?? noRefs;
+                const lane = layout[item.index];
+                const connected = !!lane && (rowRefs.length > 0 || commit.isStash);
+                return (
+                  <div
+                    id={`commit-row-${item.index}`}
+                    className={`commit-row graph-columns ${selected.has(commit.oid) ? 'selected' : ''} ${matching && !matching.has(commit.oid) ? 'dimmed' : ''}`}
+                    key={commit.oid}
+                    role="row"
+                    aria-selected={selected.has(commit.oid)}
+                    aria-rowindex={item.index + 1}
+                    data-oid={commit.oid}
+                    data-column={layout[item.index]?.column}
+                    style={
+                      {
+                        transform: `translateY(${item.start}px)`,
+                        gridTemplateColumns: columns,
+                        '--lane': lane
+                          ? graphColors[lane.colorIndex % graphColors.length]
+                          : undefined,
+                      } as CSSProperties
+                    }
+                    onClick={(event) => {
+                      state.select(
+                        commit.oid,
+                        event.shiftKey
+                          ? 'range'
+                          : event.ctrlKey || event.metaKey
+                            ? 'toggle'
+                            : 'single',
+                        item.index,
+                      );
+                      viewport.current?.focus({ preventScroll: true });
+                    }}
+                    onDoubleClick={() => state.setDetail(commit)}
+                    onContextMenu={(event) => {
+                      if (commit.kind !== 'commit') return;
+                      event.preventDefault();
+                      if (!selected.has(commit.oid)) state.select(commit.oid, 'single', item.index);
+                      openCommitMenu(commit, pointerMenuPoint(event));
+                    }}
+                  >
+                    {visible.map((column) => {
+                      if (column === 'refs')
+                        return (
+                          <span key="refs" role="gridcell" className="commit-refs">
+                            <CommitBadges
+                              refs={rowRefs}
+                              oid={commit.oid}
+                              open={(opener) => {
+                                if (snapshot)
+                                  setReferences({
+                                    repoId: snapshot.repository.id,
+                                    oid: commit.oid,
+                                    opener,
+                                  });
+                              }}
+                              onBadgeContextMenu={openBadgeMenu}
+                            />
+                            {commit.isStash && <b className="badge">stash</b>}
+                          </span>
+                        );
+                      if (column === 'graph')
+                        return (
+                          <span
+                            key="graph"
+                            role="gridcell"
+                            className="graph-description column-graph"
+                          >
+                            {connected && showRefConnector && (
+                              <span
+                                className="ref-connector"
+                                aria-hidden="true"
+                                style={{
+                                  left: graphOffset - 6,
+                                  width: 6 + GRAPH_PADDING + lane.column * LANE_WIDTH,
+                                }}
+                              />
+                            )}
+                            <span className="sr-only">
+                              {commit.kind !== 'commit'
+                                ? commit.kind
+                                : commit.isStash
+                                  ? 'Stash'
+                                  : commit.parents.length > 1
+                                    ? `Merge of ${commit.parents.length} parents`
+                                    : `${commit.parents.length} parent`}
+                            </span>
+                          </span>
+                        );
+                      if (column === 'commit')
+                        return (
+                          <code key="commit" role="gridcell">
+                            {commit.kind === 'commit'
+                              ? commit.oid.slice(0, 8)
+                              : commit.kind.toUpperCase()}
+                          </code>
+                        );
+                      if (column === 'message')
+                        return (
+                          <span
+                            key="message"
+                            role="gridcell"
+                            className="commit-subject"
+                            title={commit.body}
+                          >
+                            {commit.summary || '(empty message)'}
+                          </span>
+                        );
+                      if (column === 'author')
+                        return (
+                          <span
+                            key="author"
+                            role="gridcell"
+                            className="author"
+                            title={commit.author.email}
+                          >
+                            <AuthorAvatar name={commit.author.name} email={commit.author.email} />
+                            {commit.author.name}
+                          </span>
+                        );
+                      return (
+                        <time key="date" role="gridcell">
+                          {commit.kind === 'commit'
+                            ? dateFormatter.format(commit.author.time * 1000)
+                            : ''}
+                        </time>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+            {!rows.length && (
+              <p className="empty">
+                No commits yet. This repository is ready for its first commit.
+              </p>
+            )}
           </div>
-          {!rows.length && (
-            <p className="empty">No commits yet. This repository is ready for its first commit.</p>
-          )}
         </div>
+        {showMinimap && (
+          <GraphMinimap
+            layout={layout}
+            maxColumns={maxColumns}
+            viewportHeight={bounds.height}
+            scrollTop={scroll.top}
+            colors={graphColors}
+            accent={theme.colors.accent}
+            selected={selected}
+            matches={matching}
+            onScrollTo={(top) => {
+              if (viewport.current) viewport.current.scrollTop = top;
+            }}
+          />
+        )}
       </div>
       <div className="history-bottom">
         <span>
@@ -545,12 +1053,44 @@ export function History() {
           <span>End of history</span>
         )}
       </div>
-      {references && references.repoId === snapshot?.repository.id && (
+      {references && references.repoId === repoId && (
         <CommitReferencesDialog
           key={references.oid}
           oid={references.oid}
           refs={commitRefs?.get(references.oid) ?? noRefs}
           close={closeReferences}
+        />
+      )}
+      {refDialog && refDialog.repoId === repoId && (
+        <ReferenceDialog
+          action={refDialog.action}
+          target={refDialog.target}
+          reference={refDialog.reference}
+          close={() => setRefDialog(undefined)}
+        />
+      )}
+      {integrationDialog && integrationDialog.repoId === repoId && (
+        <IntegrationDialog
+          snapshot={integrationDialog.snapshot}
+          state={integrationDialog.state}
+          selected={integrationDialog.selected}
+          initialKind={integrationDialog.initialKind}
+          close={() => setIntegrationDialog(undefined)}
+        />
+      )}
+      {resetDialog && resetDialog.repoId === repoId && (
+        <ResetDialog
+          snapshot={resetDialog.snapshot}
+          selected={resetDialog.selected}
+          initialMode={resetDialog.initialMode}
+          close={() => setResetDialog(undefined)}
+        />
+      )}
+      {rebaseDialog && rebaseDialog.repoId === repoId && (
+        <RebaseDialog
+          snapshot={rebaseDialog.snapshot}
+          selected={rebaseDialog.selected}
+          close={() => setRebaseDialog(undefined)}
         />
       )}
     </>

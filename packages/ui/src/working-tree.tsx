@@ -3,12 +3,20 @@ import { CommandButton } from './commands.js';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type {
   Request,
+  StatusEntry,
   WorkingState,
   WorkingDiff,
   WorkingComparisonOptions,
   DiscardPreview,
   ConflictPreview,
 } from '@openkraken/ipc-contract';
+import {
+  elementMenuPoint,
+  isContextMenuKey,
+  openContextMenu,
+  pointerMenuPoint,
+  type MenuPoint,
+} from './context-menu.js';
 import { ConflictEditor } from './conflict-editor.js';
 import { OperationPanel } from './operation.js';
 import { DiscardDialog } from './discard-dialog.js';
@@ -160,6 +168,55 @@ export function WorkingTreePanel() {
   const unstaged = status.entries.filter((e) => e.kind === 'untracked' || e.worktree !== '.');
   const files = (action: 'stage' | 'unstage', paths: string[]) =>
     void mutate({ id: crypto.randomUUID(), method: 'files', repoId, action, paths });
+  const openFileMenu = (entry: StatusEntry, action: 'stage' | 'unstage', point?: MenuPoint) => {
+    const side: 'worktree' | 'index' = action === 'stage' ? 'worktree' : 'index';
+    const canResolve = side === 'worktree' && entry.kind === 'conflict' && !busy && !previewBusy;
+    const canStage = side === 'worktree' && !busy;
+    const canUnstage = side === 'index' && !busy;
+    const canViewDiff = !busy && !previewBusy;
+    const canCompare = !busy && !previewBusy;
+    const canEdit =
+      !busy &&
+      !previewBusy &&
+      entry.kind !== 'conflict' &&
+      !entry.submodule.startsWith('S') &&
+      state?.operation?.kind === 'none';
+    const canDiscard =
+      side === 'worktree' &&
+      !busy &&
+      !previewBusy &&
+      entry.kind !== 'conflict' &&
+      !entry.submodule.startsWith('S');
+    void openContextMenu(
+      {
+        kind: 'workingFile',
+        path: entry.path,
+        side,
+        canResolve,
+        canStage,
+        canUnstage,
+        canViewDiff,
+        canCompare,
+        canEdit,
+        canDiscard,
+      },
+      point,
+    ).then((chosen) => {
+      if (!chosen || useRepository.getState().snapshot?.repository.id !== repoId) return;
+      if (chosen === 'workingFile.resolve' && canResolve) void showConflict(entry.pathBytes);
+      else if (chosen === 'workingFile.stage' && canStage) files('stage', [entry.pathBytes]);
+      else if (chosen === 'workingFile.unstage' && canUnstage) files('unstage', [entry.pathBytes]);
+      else if (chosen === 'workingFile.viewDiff' && canViewDiff)
+        void showDiff(entry.pathBytes, side);
+      else if (chosen === 'workingFile.compare' && canCompare)
+        setComparison({ pathBytes: entry.pathBytes, side });
+      else if (chosen === 'workingFile.edit' && canEdit) {
+        setError(undefined);
+        setEditorPath(entry.pathBytes);
+      } else if (chosen === 'workingFile.discard' && canDiscard)
+        void reviewDiscard([entry.pathBytes]);
+    });
+  };
   return (
     <section aria-label="Working tree">
       <OperationPanel key={repoId} />
@@ -324,7 +381,21 @@ export function WorkingTreePanel() {
                 </button>
               </div>
               {entries.map((entry) => (
-                <div className="working-file" key={entry.pathBytes}>
+                <div
+                  className="working-file"
+                  key={entry.pathBytes}
+                  data-working-file={entry.path}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    openFileMenu(entry, action, pointerMenuPoint(event));
+                  }}
+                  onKeyDown={(event) => {
+                    if (!isContextMenuKey(event)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openFileMenu(entry, action, elementMenuPoint(event.currentTarget));
+                  }}
+                >
                   <div className="status-entry">
                     <code className={entry.kind === 'conflict' ? 'conflict' : ''}>
                       {entry.index}

@@ -8,7 +8,7 @@ import type {
 import { useRepository, waitForBackground } from './store.js';
 import { GitProgress } from './git-progress.js';
 type Step = InteractiveRebase['steps'][number];
-function RebaseDialog({
+export function RebaseDialog({
   snapshot,
   selected,
   close,

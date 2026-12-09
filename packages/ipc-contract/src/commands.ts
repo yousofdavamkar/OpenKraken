@@ -115,6 +115,11 @@ export const commandCatalog = {
     category: 'History',
     keywords: 'find log commit author message hash',
   },
+  'history.minimap': {
+    label: 'Toggle graph minimap',
+    category: 'History',
+    keywords: 'overview rail scroll map lanes branches',
+  },
   'history.integrate': {
     label: 'Integrate commits',
     category: 'History',

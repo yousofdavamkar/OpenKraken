@@ -20,6 +20,7 @@ import { NativeEditorDrafts } from './native-editor-drafts.js';
 import { WorkingFileDrafts } from './working-file-drafts.js';
 import { CommitDrafts } from './commit-drafts.js';
 import { CommandMenu } from './command-menu.js';
+import { ContextMenuController } from './context-menu.js';
 import { TerminalHost } from './terminal-host.js';
 import { AppSettings } from './app-settings.js';
 import { RepositoryTabStore } from './repository-tabs.js';
@@ -165,6 +166,7 @@ function activateAppearance(state: AppearancePreferences) {
   updateWindowBackground();
 }
 let commandMenu: CommandMenu | undefined;
+let contextMenu: ContextMenuController | undefined;
 let providers: ProviderService | undefined;
 const providerRequests = new Map<string, AbortController>();
 const pending = new Map<
@@ -361,6 +363,7 @@ function createWindow(checkEntry = false) {
     closing = true;
   });
   commandMenu = new CommandMenu(window);
+  contextMenu = new ContextMenuController(window);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-prevent-unload', (event) => {
     if (!window || window.isDestroyed()) return;
@@ -414,6 +417,8 @@ function createWindow(checkEntry = false) {
     terminalRepository = undefined;
     void terminals.close();
     window = undefined;
+    contextMenu?.dismiss();
+    contextMenu = undefined;
     for (const id of pending.keys()) service?.postMessage({ id });
     for (const controller of providerRequests.values()) controller.abort();
     providers?.deviceCancel();
@@ -824,6 +829,15 @@ export function startDesktop(
         if (request.method === 'commandContext') {
           commandMenu?.context(request.revision, request.available);
           return { kind: 'commandContext' };
+        }
+        if (request.method === 'contextMenu') {
+          const action = contextMenu
+            ? await contextMenu.show(request.id, request.target, {
+                ...(request.x !== undefined ? { x: request.x } : {}),
+                ...(request.y !== undefined ? { y: request.y } : {}),
+              })
+            : null;
+          return resultSchema.parse({ kind: 'contextMenu', action });
         }
         if (request.method === 'rendererFailure') {
           rendererFailure(request.reason);
@@ -1750,7 +1764,8 @@ export function startDesktop(
         request.method === 'terminalInput' ||
         request.method === 'terminalResize' ||
         request.method === 'terminalAck' ||
-        request.method === 'terminalClose'
+        request.method === 'terminalClose' ||
+        request.method === 'contextMenu'
       )
         return executeRequest(request);
       if (inFlight.has(request.id))
@@ -1813,6 +1828,7 @@ export function startDesktop(
     ipcMain.handle(CANCEL_CHANNEL, (event, raw) => {
       validateSender(event);
       const { id } = cancelSchema.parse(raw);
+      contextMenu?.cancel(id);
       if (inFlight.has(id)) {
         cancelled.add(id);
         service?.postMessage({ id });

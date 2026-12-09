@@ -261,18 +261,22 @@ function HunkComparison({ data }: { data: FileComparison }) {
 export function FileComparisonDialog({
   repoId,
   options,
+  initialHistory = false,
+  initialBlame = false,
   onClose,
   onSelectLines,
 }: {
   repoId: string;
   options: CommitComparisonOptions | WorkingComparisonOptions;
+  initialHistory?: boolean;
+  initialBlame?: boolean;
   onClose: () => void;
   onSelectLines?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [selection, setSelection] = useState(options);
-  const [history, setHistory] = useState(false);
-  const [blame, setBlame] = useState(false);
+  const [history, setHistory] = useState(initialHistory);
+  const [blame, setBlame] = useState(initialBlame);
   const [data, setData] = useState<FileComparison>();
   const [error, setError] = useState('');
   const [mode, setMode] = useState<ViewMode>('hunks');
@@ -326,6 +330,9 @@ export function FileComparisonDialog({
     [data.oldVersion, data.newVersion].every(
       (version) => version.kind === 'text' || version.kind === 'missing',
     );
+  const canBlame =
+    !!data && data.newVersion.kind === 'text' && data.newVersion.encoding === 'UTF-8';
+  const showBlame = blame && !!commit && canBlame;
   return (
     <dialog
       ref={dialog}
@@ -354,14 +361,8 @@ export function FileComparisonDialog({
           </button>
         )}
         {commit && (
-          <button
-            aria-pressed={blame}
-            disabled={
-              !data || data.newVersion.kind !== 'text' || data.newVersion.encoding !== 'UTF-8'
-            }
-            onClick={() => setBlame(!blame)}
-          >
-            {blame ? 'Show comparison' : 'Blame'}
+          <button aria-pressed={showBlame} disabled={!canBlame} onClick={() => setBlame(!blame)}>
+            {showBlame ? 'Show comparison' : 'Blame'}
           </button>
         )}
         <label>
@@ -448,7 +449,7 @@ export function FileComparisonDialog({
             {data.newVersion.encoding ?? data.newVersion.kind} ·{' '}
             {data.newVersion.bytes.toLocaleString()} bytes · {data.file.newMode}
           </p>
-          {blame && commit ? (
+          {showBlame && commit ? (
             <BlamePanel
               key={`${commit}:${pathBytes}`}
               repoId={repoId}

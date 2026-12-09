@@ -1,3 +1,5 @@
+import { contextMenuRequests, contextMenuResults } from './context-menu.js';
+export * from './context-menu.js';
 import { mergeDraftRequests, mergeDraftResults } from './merge-drafts.js';
 export * from './merge-drafts.js';
 import { pullDraftRequests, pullDraftResults } from './pull-drafts.js';
@@ -1448,6 +1450,7 @@ export const requestSchema = z.discriminatedUnion('method', [
     .strict(),
   ...activityRequests,
   ...repositoryTabRequests,
+  ...contextMenuRequests,
   worktreeAddRequest,
   ...terminalRequests,
   z
@@ -2118,6 +2121,7 @@ export const resultSchema = z.discriminatedUnion('kind', [
   ...issueDraftResults,
   ...pullDraftResults,
   ...mergeDraftResults,
+  ...contextMenuResults,
   z.object({ kind: z.literal('commitDraft'), state: commitDraftStateSchema }).strict(),
   z.object({ kind: z.literal('activity'), state: activityStateSchema }).strict(),
   z.object({ kind: z.literal('repositoryTabs'), state: repositoryTabsStateSchema }).strict(),
