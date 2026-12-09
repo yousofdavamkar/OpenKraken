@@ -2,6 +2,7 @@ import { subscribeRepositoryChanges } from './desktop-events.js';
 import { useEffect, useEffectEvent, useState } from 'react';
 import type { RepositoryEvent } from '@openkraken/ipc-contract';
 import { AutomaticFetch } from './automatic-fetch.js';
+import { ConflictPredictionControl } from './conflict-prediction.js';
 import { useRepository } from './store.js';
 const setting = 'openkraken.refreshOnFocus';
 function loadFocus() {
@@ -90,6 +91,10 @@ export function RepositorySync() {
             : 'Starting file watcher…'}
       </span>
       <AutomaticFetch key={snapshot.repository.id} repoId={snapshot.repository.id} />
+      <ConflictPredictionControl
+        key={`conflict-prediction:${snapshot.repository.id}`}
+        repoId={snapshot.repository.id}
+      />
       <label>
         <input
           type="checkbox"

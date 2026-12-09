@@ -162,6 +162,7 @@ export class ActivityLog {
         outcome = 'attention';
       if ((result.kind === 'pushed' || result.kind === 'stashAction') && result.warning)
         outcome = 'attention';
+      if (result.kind === 'gitFlowFinished' && result.conflicted) outcome = 'attention';
       return result;
     } finally {
       entry.outcome = outcome;
