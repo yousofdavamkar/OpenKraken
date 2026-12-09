@@ -1,5 +1,7 @@
 import { CommandButton } from './commands.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { ResetPreview, ResetSelection, Snapshot } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 export function ResetDialog({
@@ -22,9 +24,7 @@ export function ResetDialog({
   const [preview, setPreview] = useState<ResetPreview>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const execute = async (apply: boolean) => {
     const repoId = snapshot.repository.id;
     setPending(true);
@@ -151,6 +151,7 @@ export function ResetDialog({
   );
 }
 export function Reset() {
+  const { messages } = useMessages();
   const { snapshot, workingState, busy, syncing, detail, selection } = useRepository();
   const [review, setReview] = useState<{ snapshot: Snapshot; selected?: string }>();
   if (!snapshot || snapshot.repository.isBare) return null;
@@ -172,7 +173,7 @@ export function Reset() {
           })
         }
       >
-        Reset
+        {messages.resetButton}
       </CommandButton>
       {review && <ResetDialog {...review} close={() => setReview(undefined)} />}
     </>

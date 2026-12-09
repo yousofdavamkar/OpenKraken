@@ -840,6 +840,7 @@ export function startDesktop(
         request.method === 'terminalClose'
       )
         return await terminals.request(request, terminalRepository);
+      let isProviderErrorScope = false;
       try {
         if (
           request.method === 'nativeDraftCandidates' ||
@@ -1243,11 +1244,13 @@ export function startDesktop(
                     request.reopenLastTabOnLaunch,
                     request.autoFetchInterval,
                     request.revision,
+                    request.language,
                   )
                 : request.method === 'userPreferencesMigrate'
                   ? await settings.migratePreferences({
                       reopenLastTabOnLaunch: request.reopenLastTabOnLaunch,
                       autoFetchInterval: request.autoFetchInterval,
+                      language: request.language,
                       repoPreferences: request.repoPreferences,
                     })
                   : request.method === 'repoPreferencesSave'
@@ -1352,6 +1355,7 @@ export function startDesktop(
           }
         }
         if (request.method === 'providerGit') {
+          isProviderErrorScope = true;
           const controller = new AbortController();
           providerRequests.set(request.id, controller);
           const target = await callService(
@@ -1389,6 +1393,13 @@ export function startDesktop(
             },
             controller.signal,
           );
+        }
+        if (isAzureRequest(request)) {
+          isProviderErrorScope = true;
+          providers = getProviders();
+          const controller = new AbortController();
+          providerRequests.set(request.id, controller);
+          return resultSchema.parse(await providers.handleAzureRequest(request, controller.signal));
         }
         if (
           request.method === 'providerMergePreview' ||
@@ -1510,17 +1521,12 @@ export function startDesktop(
           request.method === 'providerDeviceStart' ||
           request.method === 'providerDevicePoll' ||
           request.method === 'providerDeviceCancel' ||
-          request.method === 'providerDeviceOpen' ||
-          isAzureRequest(request)
+          request.method === 'providerDeviceOpen'
         ) {
+          isProviderErrorScope = true;
           providers = getProviders();
           const controller = new AbortController();
           providerRequests.set(request.id, controller);
-
-          if (isAzureRequest(request))
-            return resultSchema.parse(
-              await providers.handleAzureRequest(request, controller.signal),
-            );
 
           if (
             request.method === 'mergeDraftRead' ||
@@ -2505,6 +2511,7 @@ export function startDesktop(
           path = selected.filePaths[0];
         }
         if (request.method === 'clone') {
+          if (request.providerAccountId) isProviderErrorScope = true;
           const controller = new AbortController();
           providerRequests.set(request.id, controller);
           const credential = request.providerAccountId
@@ -2541,131 +2548,7 @@ export function startDesktop(
             : request,
         );
       } catch (error) {
-        if (
-          request.method === 'providerGit' ||
-          (request.method === 'clone' && !!request.providerAccountId) ||
-          request.method === 'providerMergePreview' ||
-          request.method === 'providerMergePull' ||
-          request.method === 'providerPreviewPull' ||
-          request.method === 'providerCreatePull' ||
-          request.method === 'providerPullTemplates' ||
-          request.method === 'providerPullTemplate' ||
-          request.method === 'providerPullComments' ||
-          request.method === 'providerCreateComment' ||
-          request.method === 'providerEditPullComment' ||
-          request.method === 'providerDeletePullComment' ||
-          request.method === 'providerPullThreads' ||
-          request.method === 'providerResolvePullThread' ||
-          request.method === 'providerPullMergeQueue' ||
-          request.method === 'providerEnqueuePullRequest' ||
-          request.method === 'providerEditIssueComment' ||
-          request.method === 'providerDeleteIssueComment' ||
-          request.method === 'providerIssueTemplates' ||
-          request.method === 'providerIssueTemplate' ||
-          request.method === 'providerMergeRequestVersions' ||
-          request.method === 'providerMergeRequestVersionFiles' ||
-          request.method === 'providerNamespaces' ||
-          request.method === 'providerForkRepository' ||
-          request.method === 'sshKeysList' ||
-          request.method === 'sshKeyGenerate' ||
-          request.method === 'sshKeyUpload' ||
-          request.method === 'providerPullChecks' ||
-          request.method === 'providerWriteIssue' ||
-          request.method === 'providerGitLabIssueActionPreview' ||
-          request.method === 'providerWriteGitLabIssue' ||
-          request.method === 'providerIssueActionPreview' ||
-          request.method === 'providerIssues' ||
-          request.method === 'providerIssue' ||
-          request.method === 'providerIssueComments' ||
-          request.method === 'providerPullFiles' ||
-          request.method === 'providerPullReviews' ||
-          request.method === 'providerSubmitReview' ||
-          request.method === 'providerPullRequests' ||
-          request.method === 'providerPullRequest' ||
-          request.method === 'providerBitbucketPullRequest' ||
-          request.method === 'providerBitbucketCommentPreview' ||
-          request.method === 'providerWriteBitbucketComment' ||
-          request.method === 'providerBitbucketReviewPreview' ||
-          request.method === 'providerWriteBitbucketReview' ||
-          request.method === 'providerPreviewBitbucketPull' ||
-          request.method === 'providerCreateBitbucketPull' ||
-          request.method === 'providerBitbucketMergePreview' ||
-          request.method === 'providerMergeBitbucketPull' ||
-          request.method === 'providerBitbucketIssueActionPreview' ||
-          request.method === 'providerWriteBitbucketIssue' ||
-          request.method === 'providerBitbucketStart' ||
-          request.method === 'providerBitbucketPoll' ||
-          request.method === 'providerBitbucketOpen' ||
-          request.method === 'providerBitbucketCancel' ||
-          request.method === 'providerBitbucketDcProjects' ||
-          request.method === 'providerBitbucketDcRepositories' ||
-          request.method === 'providerBitbucketDcPullRequest' ||
-          request.method === 'providerBitbucketDcPullFiles' ||
-          request.method === 'providerBitbucketDcPullDiff' ||
-          request.method === 'providerBitbucketDcPullComments' ||
-          request.method === 'providerBitbucketDcPullMergeability' ||
-          request.method === 'providerBitbucketDcCommentPreview' ||
-          request.method === 'providerWriteBitbucketDcComment' ||
-          request.method === 'providerBitbucketDcReviewPreview' ||
-          request.method === 'providerWriteBitbucketDcReview' ||
-          request.method === 'providerPreviewBitbucketDcPull' ||
-          request.method === 'providerCreateBitbucketDcPull' ||
-          request.method === 'providerBitbucketDcMergePreview' ||
-          request.method === 'providerMergeBitbucketDcPull' ||
-          request.method === 'providerBitbucketPullMergeability' ||
-          request.method === 'providerBitbucketPullStatuses' ||
-          request.method === 'providerBitbucketPullComments' ||
-          request.method === 'providerBitbucketPullFiles' ||
-          request.method === 'providerBitbucketPullDiff' ||
-          request.method === 'providerMergeRequest' ||
-          request.method === 'providerMergeRequestPipelines' ||
-          request.method === 'providerMergeRequestPipelineJobs' ||
-          request.method === 'providerMergeRequestFiles' ||
-          request.method === 'providerMergeRequestDiscussions' ||
-          request.method === 'providerMergeRequestMergeState' ||
-          request.method === 'providerMergeRequestMergePreview' ||
-          request.method === 'providerMergeRequestMerge' ||
-          request.method === 'providerPreviewMergeCreation' ||
-          request.method === 'providerCreateMergeRequest' ||
-          request.method === 'providerMergeTemplates' ||
-          request.method === 'providerMergeTemplate' ||
-          request.method === 'providerMergeApprovals' ||
-          request.method === 'providerMergeApprovalPreview' ||
-          request.method === 'providerWriteMergeApproval' ||
-          request.method === 'providerMergeDiscussionPreview' ||
-          request.method === 'providerWriteMergeDiscussion' ||
-          request.method === 'providerBitbucketWorkspaces' ||
-          request.method === 'providerBitbucketRepositories' ||
-          request.method === 'providerInspectRepository' ||
-          request.method === 'providerCreateRepository' ||
-          request.method === 'providerRepositories' ||
-          request.method === 'mergeDraftRead' ||
-          request.method === 'mergeDraftSave' ||
-          request.method === 'mergeDraftList' ||
-          request.method === 'pullDraftRead' ||
-          request.method === 'pullDraftSave' ||
-          request.method === 'pullDraftList' ||
-          request.method === 'issueDraftRead' ||
-          request.method === 'issueDraftSave' ||
-          request.method === 'issueDraftList' ||
-          request.method === 'reviewDraftRead' ||
-          request.method === 'reviewDraftSave' ||
-          request.method === 'reviewDraftList' ||
-          request.method === 'providerAccounts' ||
-          request.method === 'providerPollingPolicy' ||
-          request.method === 'providerConnect' ||
-          request.method === 'providerDisconnect' ||
-          request.method === 'providerVerify' ||
-          request.method === 'providerGitLabStart' ||
-          request.method === 'providerGitLabPoll' ||
-          request.method === 'providerGitLabOpen' ||
-          request.method === 'providerGitLabCancel' ||
-          request.method === 'providerDeviceStart' ||
-          request.method === 'providerDevicePoll' ||
-          request.method === 'providerDeviceCancel' ||
-          request.method === 'providerDeviceOpen' ||
-          isAzureRequest(request)
-        ) {
+        if (isProviderErrorScope) {
           if (
             (error instanceof ProviderError && error.code === 'CANCELLED') ||
             (error instanceof Error && error.name === 'AbortError')

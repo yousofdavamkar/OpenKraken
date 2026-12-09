@@ -1,13 +1,6 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { messagesFor } from './messages.js';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useMessages } from './messages.js';
 
-function subscribeLanguageChange(notify: () => void) {
-  window.addEventListener('languagechange', notify);
-  return () => window.removeEventListener('languagechange', notify);
-}
-function preferredCatalog() {
-  return messagesFor(navigator.languages);
-}
 const guideKey = 'openkraken.welcome.completed.v1';
 function showGuide() {
   try {
@@ -37,7 +30,7 @@ export function Welcome({
   actions: Record<Choice | 'discover', () => void>;
   busy: boolean;
 }) {
-  const { language, messages } = useSyncExternalStore(subscribeLanguageChange, preferredCatalog);
+  const { language, messages } = useMessages();
   const [guided, setGuided] = useState(showGuide);
   const [choice, setChoice] = useState<Choice>('open');
   const primary = useRef<HTMLButtonElement>(null);
@@ -51,7 +44,13 @@ export function Welcome({
   }, [guided]);
   const current = guided ? choice : 'open';
   return (
-    <main className="welcome" lang={language}>
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="welcome"
+      lang={language}
+      aria-label={messages.welcomeLandmark}
+    >
       <div className="welcome-content">
         <h1>{messages.welcomeTitle}</h1>
         {guided ? (
@@ -71,7 +70,7 @@ export function Welcome({
                 </label>
               ))}
             </fieldset>
-            <p id="welcome-help" aria-live="polite">
+            <p id="welcome-help" role="status" aria-live="polite">
               {messages[choices[current].help]}
             </p>
           </>

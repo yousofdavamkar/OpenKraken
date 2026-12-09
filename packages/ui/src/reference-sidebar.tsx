@@ -23,6 +23,7 @@ import {
 import { referenceDragProps } from './reference-drop.js';
 import { blockStart, blockLength, groupReferences, referenceGroups } from './reference-list.js';
 import { useRepository } from './store.js';
+import { useMessages } from './messages.js';
 
 // Estimates match the one-line rows and collapsible headings; measured heights replace them.
 const headingHeightEstimate = 28;
@@ -401,13 +402,18 @@ function RepositorySidebar({ snapshot, busy }: { snapshot: Snapshot; busy: boole
         return next;
       }),
   };
+  const { messages } = useMessages();
   // Once the user enters the filter, keep it available across ref refreshes.
   const [filterUsed, setFilterUsed] = useState(false);
   const large = snapshot.refs.length >= 100 || filterUsed;
   return (
-    <aside ref={aside} className={`refs${large ? ' virtualized-refs' : ''}`}>
+    <aside
+      ref={aside}
+      className={`refs${large ? ' virtualized-refs' : ''}`}
+      aria-label={messages.referencesLandmark}
+    >
       <h2>
-        References <span>{snapshot.refs.length}</span>
+        {messages.referencesHeading} <span>{snapshot.refs.length}</span>
       </h2>
       {menuError && (
         <p role="alert" className="error">

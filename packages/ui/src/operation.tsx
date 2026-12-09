@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { OperationAction, OperationState } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 import { GitProgress } from './git-progress.js';
@@ -26,9 +27,7 @@ function Confirmation({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = `${action === 'abort' ? 'Abort' : 'Skip'} ${state.kind}`;
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   return (
     <dialog
       ref={dialog}

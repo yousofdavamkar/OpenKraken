@@ -3,6 +3,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { MAX_TERMINAL_SESSIONS } from '@openkraken/ipc-contract';
+import { restoreElementFocus } from './dialog-focus.js';
 import { getTheme, subscribeTheme } from './theme.js';
 import '@xterm/xterm/css/xterm.css';
 
@@ -375,12 +376,15 @@ export default function TerminalPanel({
     ? sessions.find((item) => item.id === confirmSessionId)
     : undefined;
 
+  const confirmTrigger = useRef<HTMLElement | null>(null);
   const requestClose = (sessionId: string) => {
     const state = runtimeStates[sessionId] ?? initialRuntimeState;
     if (state.ended) {
       onCloseSession(sessionId);
       return;
     }
+    confirmTrigger.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConfirmSessionId(sessionId);
     confirmation.current?.showModal();
   };
@@ -476,7 +480,9 @@ export default function TerminalPanel({
         <span className="terminal-path" title={activeSession.path}>
           {activeSession.path}
         </span>
-        <span role="status">{activeState.status}</span>
+        <span role="status" aria-live="polite">
+          {activeState.status}
+        </span>
         <span aria-label="Shell integration" aria-live="polite">
           {describeProgress(activeState.progress)}
         </span>
@@ -508,7 +514,11 @@ export default function TerminalPanel({
             event.preventDefault();
             return;
           }
+          event.preventDefault();
+          confirmation.current?.close();
           setConfirmSessionId(undefined);
+          if (confirmTrigger.current?.isConnected) restoreElementFocus(confirmTrigger.current);
+          else handles.current.get(activeIdRef.current)?.focus();
         }}
       >
         <h2>Close terminal?</h2>

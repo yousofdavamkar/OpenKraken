@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type {
   ProviderBitbucketDcPullDetails,
   ProviderBitbucketDcReviewPreview,
@@ -50,8 +51,8 @@ export function BitbucketReviewActionDialog({
     ProviderBitbucketPullDetails | ProviderBitbucketDcPullDetails
   >();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

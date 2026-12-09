@@ -355,6 +355,11 @@ async function executeGit(
       kind: 'fileHistory',
       page: await git.fileHistory(request.repoId, request.options, signal),
     };
+  if (request.method === 'trackedFiles')
+    return {
+      kind: 'trackedFiles',
+      ...(await git.trackedFiles(request.repoId, signal)),
+    };
   if (request.method === 'commitFiles')
     return {
       kind: 'commitFiles',

@@ -1,22 +1,25 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CrashReportingState } from '@openkraken/ipc-contract';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 
 function ReportingDialog({
   initial,
+  returnFocusTo,
   onClose,
 }: {
   initial: CrashReportingState;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
 }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState(initial);
   const [enabled, setEnabled] = useState(initial.enabled);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog, { returnFocusTo });
   const save = async () => {
     if (saving) return;
     setSaving(true);
@@ -132,10 +135,10 @@ function ReportingDialog({
             !state.destination || (!!state.warning && (state.warning !== 'session' || enabled))
           }
         >
-          Apply
+          {messages.applyButton}
         </button>
         <button onClick={dismiss} disabled={saving}>
-          Close
+          {messages.closeButton}
         </button>
       </div>
     </dialog>
@@ -143,9 +146,11 @@ function ReportingDialog({
 }
 
 export function CrashReporting() {
+  const { messages } = useMessages();
   const [state, setState] = useState<CrashReportingState>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const opener = useRef<HTMLButtonElement | null>(null);
   const open = async () => {
     if (loading) return;
     setLoading(true);
@@ -166,11 +171,23 @@ export function CrashReporting() {
   };
   return (
     <>
-      <button onClick={() => void open()} aria-disabled={loading || undefined}>
-        Crash reporting
+      <button
+        onClick={(event) => {
+          opener.current = event.currentTarget;
+          void open();
+        }}
+        aria-disabled={loading || undefined}
+      >
+        {messages.crashReportingButton}
       </button>
       {error && <span role="alert">{error}</span>}
-      {state && <ReportingDialog initial={state} onClose={() => setState(undefined)} />}
+      {state && (
+        <ReportingDialog
+          initial={state}
+          returnFocusTo={opener.current}
+          onClose={() => setState(undefined)}
+        />
+      )}
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerBitbucketCommentIntentSchema,
   providerBitbucketDcCommentIntentSchema,
@@ -85,8 +86,8 @@ export function BitbucketCommentActionDialog({
   const [inspection, setInspection] = useState<InspectedComments>();
   const [inspectionPage, setInspectionPage] = useState(1);
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

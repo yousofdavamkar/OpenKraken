@@ -3,6 +3,10 @@ import { z } from 'zod';
 const requestId = z.string().uuid();
 const repoId = z.string().regex(/^[0-9a-f]{64}$/);
 
+export const uiLanguages = ['system', 'en', 'es'] as const;
+export const uiLanguageSchema = z.enum(uiLanguages);
+export type UiLanguage = z.infer<typeof uiLanguageSchema>;
+
 export const autoFetchIntervals = [0, 5, 15, 30] as const;
 export const autoFetchIntervalSchema = z.union([
   z.literal(0),
@@ -44,6 +48,7 @@ export const userPreferencesSettingsSchema = z
     revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     reopenLastTabOnLaunch: z.boolean(),
     autoFetchInterval: autoFetchIntervalSchema,
+    language: uiLanguageSchema.default('system'),
     repoPreferences: repoPreferencesMapSchema,
   })
   .strict();
@@ -65,6 +70,7 @@ export const userPreferencesRequests = [
       method: z.literal('userPreferencesMigrate'),
       reopenLastTabOnLaunch: z.boolean().optional(),
       autoFetchInterval: autoFetchIntervalSchema.optional(),
+      language: uiLanguageSchema.optional(),
       repoPreferences: repoPreferencesMapSchema,
     })
     .strict(),
@@ -75,6 +81,7 @@ export const userPreferencesRequests = [
       revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
       reopenLastTabOnLaunch: z.boolean(),
       autoFetchInterval: autoFetchIntervalSchema,
+      language: uiLanguageSchema.optional(),
     })
     .strict(),
   z

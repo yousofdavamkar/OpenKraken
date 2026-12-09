@@ -1,5 +1,6 @@
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { AuthenticationEvent, DesktopEvent } from '@openkraken/ipc-contract';
 import { useRepository } from './store.js';
 type Prompt = Extract<AuthenticationEvent, { type: 'authenticationPrompt' }>;
@@ -8,9 +9,7 @@ function AuthenticationDialog({ prompt }: { prompt: Prompt }) {
   const [answer, setAnswer] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const respond = async (value: string | null) => {
     if (pending) return;
     setPending(true);
@@ -94,9 +93,7 @@ function AuthenticationDialog({ prompt }: { prompt: Prompt }) {
 type TransportProblem = Extract<DesktopEvent, { type: 'transportProblem' }>;
 function HostKeyProblem({ problem, close }: { problem: TransportProblem; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   return (
     <dialog
       ref={dialog}

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import { useMessages } from './messages.js';
 interface AvatarState {
   enabled: boolean;
   ready: boolean;
@@ -62,6 +63,7 @@ export const useAvatars = create<AvatarState>((set, get) => ({
   },
 }));
 export function AvatarSettings() {
+  const { messages } = useMessages();
   const { enabled, ready, saving, error, appearance } = useAvatars();
   useEffect(() => {
     void appearance();
@@ -80,8 +82,12 @@ export function AvatarSettings() {
         disabled={!ready || saving}
         onChange={(e) => void appearance(e.target.checked)}
       />{' '}
-      Author photos
-      {error && <span role="status">Could not save setting</span>}
+      {messages.authorPhotosLabel}
+      {error && (
+        <span role="status" aria-live="polite">
+          Could not save setting
+        </span>
+      )}
     </label>
   );
 }

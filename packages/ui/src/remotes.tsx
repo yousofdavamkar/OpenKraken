@@ -3,6 +3,8 @@ import { ProviderGitAccount } from './provider-git-account.js';
 import { GitProgress } from './git-progress.js';
 import { DeleteRemoteRef } from './delete-remote.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { RemoteOptions, RemoteState } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 function RemoteDialog({ repoId, close }: { repoId: string; close: () => void }) {
@@ -37,8 +39,8 @@ function RemoteDialog({ repoId, close }: { repoId: string; close: () => void }) 
       setPending(false);
     }
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     void load();
   }, []);
   const change = async (options: RemoteOptions | { action: 'fetch'; name: string }) => {
@@ -263,6 +265,7 @@ function RemoteDialog({ repoId, close }: { repoId: string; close: () => void }) 
   );
 }
 export function ManageRemotes() {
+  const { messages } = useMessages();
   const { snapshot, busy, syncing } = useRepository();
   const [opened, setOpened] = useState(false);
   if (!snapshot) return null;
@@ -273,7 +276,7 @@ export function ManageRemotes() {
         disabled={!!busy && !syncing}
         onClick={() => setOpened(true)}
       >
-        Manage remotes
+        {messages.manageRemotesButton}
       </CommandButton>
       {opened && (
         <RemoteDialog

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { create } from 'zustand';
 import type { Ref, Snapshot, WorkingState } from '@openkraken/ipc-contract';
 import { IntegrationDialog } from './integration.js';
@@ -81,9 +82,7 @@ function DropDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const prepare = async (kind: 'merge' | 'rebase') => {
     setPending(true);
     setError('');

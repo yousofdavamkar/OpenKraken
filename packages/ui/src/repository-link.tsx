@@ -1,9 +1,12 @@
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useEffect, useRef, useState } from 'react';
 import type { RepositoryLink } from '@openkraken/ipc-contract';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { useRepository } from './store.js';
 
 export function RepositoryLinkControl() {
+  const { messages } = useMessages();
   const [link, setLink] = useState<RepositoryLink | null>(null);
   const [reviewing, setReviewing] = useState<string>();
   const [error, setError] = useState('');
@@ -36,9 +39,7 @@ export function RepositoryLinkControl() {
       unsubscribe();
     };
   }, []);
-  useEffect(() => {
-    if (link?.id === reviewing) dialog.current?.showModal();
-  }, [link?.id, reviewing]);
+  useDialogFocusRestore(dialog, { open: !!link && link.id === reviewing });
   const dismiss = async () => {
     if (!link || dismissing) return;
     setDismissing(true);
@@ -81,7 +82,7 @@ export function RepositoryLinkControl() {
           {error && <p role="alert">{error}</p>}
           <div className="dialog-actions">
             <button autoFocus disabled={dismissing} onClick={() => void dismiss()}>
-              Cancel
+              {messages.cancelButton}
             </button>
             <button
               disabled={!!busy || dismissing}
@@ -89,7 +90,7 @@ export function RepositoryLinkControl() {
                 void run({ id: crypto.randomUUID(), method: 'repositoryLinkOpen', linkId: link.id })
               }
             >
-              Open repository
+              {messages.openRepositoryToolbar}
             </button>
           </div>
         </dialog>

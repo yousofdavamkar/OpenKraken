@@ -2,6 +2,8 @@ import { CommandButton } from './commands.js';
 import { ProviderGitAccount } from './provider-git-account.js';
 import { GitProgress } from './git-progress.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { PushPlan, RemoteState } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 function PushDialog({ repoId, close }: { repoId: string; close: () => void }) {
@@ -23,8 +25,8 @@ function PushDialog({ repoId, close }: { repoId: string; close: () => void }) {
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState('');
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     let stopped = false;
     setPending(true);
     setRemoteRevision('');
@@ -279,6 +281,7 @@ function PushDialog({ repoId, close }: { repoId: string; close: () => void }) {
   );
 }
 export function Push() {
+  const { messages } = useMessages();
   const { snapshot, busy, syncing } = useRepository();
   const [opened, setOpened] = useState(false);
   if (!snapshot) return null;
@@ -289,7 +292,7 @@ export function Push() {
         disabled={!!busy && !syncing}
         onClick={() => setOpened(true)}
       >
-        Push
+        {messages.pushButton}
       </CommandButton>
       {opened && (
         <PushDialog

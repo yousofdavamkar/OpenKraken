@@ -1,5 +1,6 @@
 import { ProviderDraftEncryptionUnavailable, useIssueDraft } from './review-draft.js';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerBitbucketIssueIntentSchema,
   providerBitbucketIssueKindSchema,
@@ -272,8 +273,8 @@ export function IssueActionDialog({
     setDirty(true);
     storage.change({ ...next, uncertain: false });
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       cancelled.current = true;
       if (request.current) void window.openkraken.cancel(request.current);
@@ -1047,8 +1048,8 @@ function GitLabEditIssueDialog({
   const [uncertain, setUncertain] = useState(false);
   const [changed, setChanged] = useState(false);
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

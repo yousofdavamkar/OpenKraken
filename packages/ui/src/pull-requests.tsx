@@ -1,5 +1,7 @@
 import { SavedReviewDrafts } from './saved-review-drafts.js';
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { AzurePullRequests } from './azure-pull-details.js';
 import { BitbucketPullDetails } from './bitbucket-pull-details.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -523,9 +525,7 @@ function PullRequestDialog({ close }: { close: () => void }) {
   const [forkOpen, setForkOpen] = useState(false);
   const [state, setState] = useState<ProviderPullListOptions['state']>('open');
   const [version, setVersion] = useState(0);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   return (
     <dialog
       ref={dialog}
@@ -669,11 +669,12 @@ function PullRequestDialog({ close }: { close: () => void }) {
   );
 }
 export function PullRequests() {
+  const { messages } = useMessages();
   const [opened, setOpened] = useState(false);
   return (
     <>
       <CommandButton command="providers.pulls" onClick={() => setOpened(true)}>
-        Pull requests
+        {messages.pullRequestsButton}
       </CommandButton>
       {opened && <PullRequestDialog close={() => setOpened(false)} />}
     </>

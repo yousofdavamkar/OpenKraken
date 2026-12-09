@@ -6,6 +6,7 @@ import {
   type HistoryColumnWidthsPatch,
   type RepoPreferencesEntry,
   type RepoPreferencesMap,
+  type UiLanguage,
   type UserPreferencesState,
 } from '@openkraken/ipc-contract';
 import { clampColumn, columnKeys, defaultColumnWidths } from './history-columns.js';
@@ -19,6 +20,7 @@ const defaultState: UserPreferencesState = {
   revision: 0,
   reopenLastTabOnLaunch: false,
   autoFetchInterval: 0,
+  language: 'system',
   repoPreferences: {},
   initialized: false,
   warning: null,
@@ -179,6 +181,7 @@ export async function refreshUserPreferences(): Promise<UserPreferencesState> {
 export async function saveUserPreferences(input: {
   reopenLastTabOnLaunch: boolean;
   autoFetchInterval: AutoFetchInterval;
+  language?: UiLanguage;
   revision: number;
 }): Promise<UserPreferencesState> {
   const result = await window.openkraken.request({

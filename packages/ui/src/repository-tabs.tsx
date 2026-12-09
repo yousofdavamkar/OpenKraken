@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { CommandId, RepositoryTab, RepositoryTabsState } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
 import { useRepository } from './store.js';
+import { useMessages } from './messages.js';
 import { initializeUserPreferences } from './user-preferences.js';
 
 const maxClosed = 16;
@@ -219,8 +220,9 @@ export function RepositoryTabs({ busy, openNew }: { busy: boolean; openNew: () =
     select(tab.repoId);
   };
 
+  const { messages } = useMessages();
   return (
-    <nav ref={navRef} className="repo-tabs" aria-label="Repository tabs">
+    <nav ref={navRef} className="repo-tabs" aria-label={messages.repositoryTabsNav}>
       {/* Keyboard and palette targets for the tab commands; they are not tab stops. */}
       <span hidden>
         <CommandButton

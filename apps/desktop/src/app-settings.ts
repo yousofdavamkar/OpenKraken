@@ -24,6 +24,7 @@ import {
   type ExternalToolsSettings,
   type RepoPreferencesEntry,
   type RepoPreferencesMap,
+  type UiLanguage,
   type UserPreferencesSettings,
   type UserPreferencesState,
   type UserTheme,
@@ -66,6 +67,7 @@ export class AppSettings {
     revision: 0,
     reopenLastTabOnLaunch: false,
     autoFetchInterval: 0,
+    language: 'system',
     repoPreferences: {},
   };
   private preferencesInitialized = false;
@@ -217,6 +219,7 @@ export class AppSettings {
   migratePreferences(input: {
     reopenLastTabOnLaunch?: boolean;
     autoFetchInterval?: AutoFetchInterval;
+    language?: UiLanguage;
     repoPreferences: RepoPreferencesMap;
   }): Promise<UserPreferencesState> {
     return this.enqueue(async () => {
@@ -232,6 +235,7 @@ export class AppSettings {
         revision: this.preferences.revision,
         reopenLastTabOnLaunch: input.reopenLastTabOnLaunch ?? false,
         autoFetchInterval: input.autoFetchInterval ?? 0,
+        language: input.language ?? 'system',
         repoPreferences: cleanRepoPrefs,
       });
       await this.persist(this.state, {
@@ -250,6 +254,7 @@ export class AppSettings {
     reopenLastTabOnLaunch: boolean,
     autoFetchInterval: AutoFetchInterval,
     revision: number,
+    language: UiLanguage = this.preferences.language,
   ): Promise<UserPreferencesState> {
     return this.enqueue(async () => {
       if (revision !== this.preferences.revision)
@@ -259,6 +264,7 @@ export class AppSettings {
         revision: revision + 1,
         reopenLastTabOnLaunch,
         autoFetchInterval,
+        language,
       });
       await this.persist(this.state, {
         preferences,

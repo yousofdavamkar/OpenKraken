@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DiagnosticsState } from '@openkraken/ipc-contract';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 
 function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const records = useRef<HTMLTextAreaElement>(null);
@@ -24,9 +27,8 @@ function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
       setBusy(false);
     }
   };
+  useDialogFocusRestore(dialog, { initialFocus: closeButton });
   useEffect(() => {
-    dialog.current?.showModal();
-    closeButton.current?.focus();
     void load();
   }, []);
   const dismiss = () => {
@@ -84,13 +86,13 @@ function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
           Select records to copy
         </button>
         <button disabled={busy} onClick={() => void load()}>
-          Refresh
+          {messages.refreshButton}
         </button>
         <button disabled={busy || !state || !!state.warning} onClick={() => void load(true)}>
           Clear logs
         </button>
         <button ref={closeButton} onClick={dismiss}>
-          Close
+          {messages.closeButton}
         </button>
       </div>
     </dialog>
@@ -98,10 +100,11 @@ function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
 }
 
 export function DiagnosticsControl() {
+  const { messages } = useMessages();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button onClick={() => setOpen(true)}>Diagnostics</button>
+      <button onClick={() => setOpen(true)}>{messages.diagnosticsButton}</button>
       {open && <DiagnosticsDialog onClose={() => setOpen(false)} />}
     </>
   );

@@ -12,6 +12,7 @@ import {
 import { AuthorAvatar, useVisibleAvatars } from './avatars.js';
 import { CommandButton } from './commands.js';
 import { useRepository } from './store.js';
+import { useMessages } from './messages.js';
 import { useTheme } from './theme.js';
 import { CommitBadges, CommitReferencesDialog } from './commit-references.js';
 import {
@@ -164,6 +165,7 @@ function ColumnResizer({
 }
 const dateFormatter = new Intl.DateTimeFormat();
 export function History() {
+  const { messages } = useMessages();
   const theme = useTheme();
   const graphColors = useMemo(
     () => [
@@ -698,7 +700,7 @@ export function History() {
         </CommandButton>
         <input
           ref={search}
-          aria-label="Search commits"
+          aria-label={messages.searchCommitsLabel}
           placeholder="Search loaded history…"
           value={query}
           maxLength={200}
@@ -715,7 +717,7 @@ export function History() {
             }
           }}
         />
-        <span aria-live="polite">
+        <span role="status" aria-live="polite">
           {query.trim() ? `${matches?.length ?? 0} loaded matches` : ''}
         </span>
         {query.trim() && (
@@ -726,7 +728,7 @@ export function History() {
               if (event.repeat && event.key === 'Enter') event.preventDefault();
             }}
           >
-            {searching ? 'Cancel search' : 'Search all history'}
+            {searching ? messages.cancelSearchButton : messages.searchAllHistoryButton}
           </button>
         )}
         <div className="column-options-anchor" ref={columnsAnchor}>
@@ -1092,7 +1094,7 @@ export function History() {
         </span>
         {snapshot?.hasMore ? (
           <button disabled={!!paging || !!busy} onClick={() => void state.loadMore()}>
-            {paging ? 'Loading…' : 'Load more commits'}
+            {paging ? 'Loading…' : messages.loadMoreCommitsButton}
           </button>
         ) : (
           <span>End of history</span>

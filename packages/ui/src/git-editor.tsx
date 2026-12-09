@@ -1,6 +1,7 @@
 import { NativeDraftRecovery } from './native-draft-recovery.js';
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { DesktopEvent } from '@openkraken/ipc-contract';
 type Prompt = Extract<DesktopEvent, { type: 'editorPrompt' }> & { interrupted?: boolean };
 function EditorDialog({ prompt, discard }: { prompt: Prompt; discard: () => void }) {
@@ -61,9 +62,7 @@ function EditorDialog({ prompt, discard }: { prompt: Prompt; discard: () => void
     },
     [],
   );
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   useLayoutEffect(() => {
     if (!prompt.interrupted && !dirty) return;
     const prevent = (event: BeforeUnloadEvent) => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { NativeDraftEntry } from '@openkraken/ipc-contract';
 import { WorkingFileDraftSession } from './working-file-draft.js';
 
@@ -14,8 +15,8 @@ export function WorkingFileDraftList({ repoId, onClose }: { repoId: string; onCl
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const [confirm, setConfirm] = useState(false);
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     let live = true;
     void window.openkraken
       .request({ id: crypto.randomUUID(), method: 'workingDraftList', repoId })

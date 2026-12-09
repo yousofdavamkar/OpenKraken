@@ -1,32 +1,38 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   autoFetchIntervals,
+  uiLanguages,
   type AutoFetchInterval,
+  type UiLanguage,
   type UserPreferencesState,
 } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { formatMessage, useMessages } from './messages.js';
 import { refreshUserPreferences, saveUserPreferences } from './user-preferences.js';
 
 function PreferencesDialog({
   initial,
+  returnFocusTo,
   onClose,
 }: {
   initial: UserPreferencesState;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
 }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState(initial);
   const [reopenLastTab, setReopenLastTab] = useState(initial.reopenLastTabOnLaunch);
   const [autoFetchInterval, setAutoFetchInterval] = useState<AutoFetchInterval>(
     initial.autoFetchInterval,
   );
+  const [language, setLanguage] = useState<UiLanguage>(initial.language);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog, { returnFocusTo });
 
   const save = async () => {
     if (saving) return;
@@ -37,6 +43,7 @@ function PreferencesDialog({
       const updated = await saveUserPreferences({
         reopenLastTabOnLaunch: reopenLastTab,
         autoFetchInterval,
+        language,
         revision: state.revision,
       });
       setState(updated);
@@ -48,17 +55,43 @@ function PreferencesDialog({
     }
   };
 
+  const languageLabel = (code: UiLanguage) =>
+    code === 'en'
+      ? messages.languageEnglish
+      : code === 'es'
+        ? messages.languageSpanish
+        : messages.languageSystem;
+
   return (
     <dialog
       ref={dialog}
       className="reference-dialog appearance-dialog preferences-dialog"
-      aria-label="Preferences"
+      aria-label={messages.preferencesTitle}
       onCancel={(event) => {
         event.preventDefault();
         if (!saving) onClose();
       }}
     >
-      <h2>Preferences</h2>
+      <h2>{messages.preferencesTitle}</h2>
+      <label>
+        {messages.languageLabel}
+        <select
+          aria-label={messages.languageLabel}
+          value={language}
+          disabled={saving}
+          onChange={(event) => {
+            setLanguage(event.target.value as UiLanguage);
+            setSaved(false);
+            setError('');
+          }}
+        >
+          {uiLanguages.map((code) => (
+            <option key={code} value={code}>
+              {languageLabel(code)}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className="preferences-checkbox">
         <input
           type="checkbox"
@@ -70,16 +103,13 @@ function PreferencesDialog({
             setError('');
           }}
         />{' '}
-        Reopen last active tab on launch
+        {messages.reopenLastTabLabel}
       </label>
-      <p className="muted">
-        When off, OpenKraken starts on the Welcome screen while keeping your saved tabs in the tab
-        strip.
-      </p>
+      <p className="muted">{messages.reopenLastTabHelp}</p>
       <label>
-        Default automatic fetch interval
+        {messages.defaultAutoFetchLabel}
         <select
-          aria-label="Default automatic fetch interval"
+          aria-label={messages.defaultAutoFetchLabel}
           value={autoFetchInterval}
           disabled={saving}
           onChange={(event) => {
@@ -90,7 +120,9 @@ function PreferencesDialog({
         >
           {autoFetchIntervals.map((minutes) => (
             <option key={minutes} value={minutes}>
-              {minutes ? `Every ${minutes} minutes` : 'Off'}
+              {minutes
+                ? formatMessage(messages.autoFetchEveryMinutes, { minutes })
+                : messages.autoFetchOff}
             </option>
           ))}
         </select>
@@ -98,22 +130,26 @@ function PreferencesDialog({
       {state.warning && (
         <p role="alert">
           {state.warning === 'corrupt'
-            ? 'Saved settings are damaged. Apply will preserve a backup before repairing them.'
-            : 'Saved settings cannot be read. Check the settings file and restart before saving.'}
+            ? messages.settingsCorruptWarning
+            : messages.settingsUnreadableWarning}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {saved && <p role="status">Preferences saved.</p>}
+      {saved && (
+        <p role="status" aria-live="polite">
+          {messages.preferencesSaved}
+        </p>
+      )}
       <div className="dialog-actions">
         <button type="button" disabled={saving} onClick={onClose}>
-          Close
+          {messages.closeButton}
         </button>
         <button
           type="button"
           disabled={saving || state.warning === 'unreadable'}
           onClick={() => void save()}
         >
-          Apply
+          {messages.applyButton}
         </button>
       </div>
     </dialog>
@@ -121,6 +157,7 @@ function PreferencesDialog({
 }
 
 export function PreferencesControl() {
+  const { messages } = useMessages();
   const [state, setState] = useState<UserPreferencesState>();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
@@ -150,15 +187,18 @@ export function PreferencesControl() {
           void open();
         }}
       >
-        Preferences
+        {messages.preferencesButton}
       </CommandButton>
       {error && <span role="alert">{error}</span>}
       {state && (
         <PreferencesDialog
           initial={state}
+          returnFocusTo={opener.current}
           onClose={() => {
             setState(undefined);
-            queueMicrotask(() => opener.current?.focus());
+            queueMicrotask(() => {
+              if (opener.current?.isConnected) opener.current.focus();
+            });
           }}
         />
       )}

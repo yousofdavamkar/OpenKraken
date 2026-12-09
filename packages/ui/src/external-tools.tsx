@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import {
   externalDiffLabels,
   externalDiffPresetIds,
@@ -31,6 +33,7 @@ function ExternalToolsDialog({
   initial: ExternalToolsState;
   onClose: () => void;
 }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState(initial);
   const [editorMode, setEditorMode] = useState(() => editorSelectValue(initial.editor));
@@ -46,9 +49,7 @@ function ExternalToolsDialog({
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
 
   const pickExecutable = async (tool: 'editor' | 'diff') => {
     if (saving || picking) return;
@@ -248,14 +249,14 @@ function ExternalToolsDialog({
 
       <div className="dialog-actions">
         <button type="button" disabled={saving || !!picking} onClick={onClose}>
-          Close
+          {messages.closeButton}
         </button>
         <button
           type="button"
           disabled={saving || !!picking || state.warning === 'unreadable'}
           onClick={() => void save()}
         >
-          Apply
+          {messages.applyButton}
         </button>
       </div>
     </dialog>
@@ -263,6 +264,7 @@ function ExternalToolsDialog({
 }
 
 export function ExternalToolsControl() {
+  const { messages } = useMessages();
   const [state, setState] = useState<ExternalToolsState>();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
@@ -299,7 +301,7 @@ export function ExternalToolsControl() {
           void open();
         }}
       >
-        External tools
+        {messages.externalToolsButton}
       </CommandButton>
       {error && <span role="alert">{error}</span>}
       {state && (

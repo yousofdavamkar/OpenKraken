@@ -1,9 +1,12 @@
 import { subscribeDesktopEvents } from './desktop-events.js';
 import {
   createContext,
+  lazy,
+  Suspense,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -12,12 +15,62 @@ import {
 } from 'react';
 import fuzzysort from 'fuzzysort';
 import { commandCatalog, commandIds, isCommandId, type CommandId } from './command-catalog.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { bindingFor, emptyKeymap, parseKeymap } from './keymap.js';
-import type { Bindings, CommandPreferences } from '@openkraken/ipc-contract';
+import { formatMessage, useMessages, type Messages } from './messages.js';
+import type {
+  Bindings,
+  CommandPreferences,
+  FileHistoryEntry,
+  SaveWorkingFile,
+  TrackedFileEntry,
+} from '@openkraken/ipc-contract';
 import { useRepositoryCommands, type PaletteItem } from './repository-commands.js';
+import { useRepository, waitForBackground } from './store.js';
+
+const FileComparisonDialog = lazy(() =>
+  import('./file-comparison.js').then((module) => ({ default: module.FileComparisonDialog })),
+);
+const WorkingFileEditor = lazy(() =>
+  import('./working-file-editor.js').then((module) => ({ default: module.WorkingFileEditor })),
+);
+
 const usageKey = 'openkraken.commandUsage.v1';
 const halfLife = 14 * 24 * 60 * 60 * 1000;
 type Usage = { weight: number; time: number };
+type TrackedFileAction = 'history' | 'blame' | 'edit' | 'externalEditor';
+
+function categoryLabel(category: string, messages: Messages): string {
+  switch (category) {
+    case 'All':
+      return messages.categoryAll;
+    case 'Settings':
+      return messages.categorySettings;
+    case 'Repository':
+      return messages.categoryRepository;
+    case 'AI':
+      return messages.categoryAi;
+    case 'Tabs':
+      return messages.categoryTabs;
+    case 'References':
+      return messages.categoryReferences;
+    case 'History':
+      return messages.categoryHistory;
+    case 'Working tree':
+      return messages.categoryWorkingTree;
+    case 'Integrations':
+      return messages.categoryIntegrations;
+    case 'Branches':
+      return messages.categoryBranches;
+    case 'Changed files':
+      return messages.categoryChangedFiles;
+    case 'Tracked files':
+      return messages.categoryTrackedFiles;
+    default:
+      return category;
+  }
+}
+
 class CommandRegistry {
   keymap: { bindings: Bindings; raw: string; error: string } = {
     bindings: {},
@@ -368,29 +421,144 @@ export function CommandButton({
     />
   );
 }
-function Palette({ close }: { close: () => void }) {
+
+function TrackedFileInspectionHost({
+  repoId,
+  headOid,
+  file,
+  mode,
+  returnFocusTo,
+  onClose,
+}: {
+  repoId: string;
+  headOid: string;
+  file: TrackedFileEntry;
+  mode: 'history' | 'blame';
+  returnFocusTo?: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const { messages } = useMessages();
+  const statusDialog = useRef<HTMLDialogElement>(null);
+  const [entry, setEntry] = useState<FileHistoryEntry | null>();
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const id = crypto.randomUUID();
+    let alive = true;
+    setEntry(undefined);
+    setError('');
+    void window.openkraken
+      .request({
+        id,
+        method: 'fileHistory',
+        repoId,
+        options: { commit: headOid, pathBytes: file.pathBytes, offset: 0, limit: 1 },
+      })
+      .then((result) => {
+        if (!alive) return;
+        if (result.kind === 'error') {
+          setError(result.message);
+          return;
+        }
+        if (result.kind === 'fileHistory') {
+          setEntry(result.page.entries[0] ?? null);
+        }
+      })
+      .catch((reason: unknown) => {
+        if (alive) setError(reason instanceof Error ? reason.message : String(reason));
+      });
+    return () => {
+      alive = false;
+      void window.openkraken.cancel(id);
+    };
+  }, [repoId, headOid, file.pathBytes]);
+
+  useDialogFocusRestore(statusDialog, {
+    open: !entry,
+    returnFocusTo,
+  });
+
+  if (entry) {
+    return (
+      <Suspense fallback={<p role="status">{messages.openingComparison}</p>}>
+        <FileComparisonDialog
+          key={`${repoId}:${entry.oid}:${entry.pathBytes}:${mode}`}
+          repoId={repoId}
+          options={{ commit: entry.oid, pathBytes: entry.pathBytes }}
+          initialHistory={mode === 'history'}
+          initialBlame={mode === 'blame'}
+          returnFocusTo={returnFocusTo}
+          onClose={onClose}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <dialog
+      ref={statusDialog}
+      className="reference-dialog"
+      aria-label="File comparison"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <h2>{file.path}</h2>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : entry === null ? (
+        <p role="status">
+          {formatMessage(messages.noCommittedHistoryForFile, { path: file.path })}
+        </p>
+      ) : (
+        <p role="status" aria-live="polite">
+          {messages.openingComparison}
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button type="button" autoFocus onClick={onClose}>
+          {messages.closeButton}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+const domainTabs = ['All', 'Branches', 'Changed files', 'Tracked files'] as const;
+
+function Palette({
+  close,
+  onTrackedFileAction,
+}: {
+  close: () => void;
+  onTrackedFileAction: (file: TrackedFileEntry, action: TrackedFileAction) => void;
+}) {
+  const { messages } = useMessages();
   const registry = useCommands();
   useSyncExternalStore(registry.subscribe, registry.snapshot);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
+  const [selectedFile, setSelectedFile] = useState<TrackedFileEntry | null>(null);
   const [active, setActive] = useState(0);
   const [notice, setNotice] = useState('');
-  const previous = useRef(document.activeElement);
   const restoreFocus = useRef(true);
+  const snapshot = useRepository((state) => state.snapshot);
+  const busy = useRepository((state) => !!state.busy);
+
+  useDialogFocusRestore(dialog, {
+    initialFocus: input,
+    shouldRestore: () => restoreFocus.current,
+  });
+
+  // Reset tracked-file action picker if the repository closes or switches.
+  const currentRepoId = snapshot?.repository.id;
   useEffect(() => {
-    dialog.current?.showModal();
-    input.current?.focus();
-    return () => {
-      if (
-        restoreFocus.current &&
-        previous.current instanceof HTMLElement &&
-        previous.current.isConnected
-      )
-        previous.current.focus();
-    };
-  }, []);
+    setSelectedFile(null);
+  }, [currentRepoId]);
+
   const candidates = commandIds
     .filter(
       (id) =>
@@ -410,26 +578,124 @@ function Palette({ close }: { close: () => void }) {
       a.command.label.localeCompare(b.command.label)
     );
   });
-  const repository = useRepositoryCommands(category, query);
-  const repositoryDomain = category === 'Branches' || category === 'Changed files';
-  const results: PaletteItem[] = repositoryDomain
-    ? repository.items
-    : ranked.map(({ command }) => ({
-        key: command.id,
-        label: command.label,
-        description: [command.category, registry.shortcut(command.id)].filter(Boolean).join(' · '),
-        available: registry.available(command.id),
-        execute: () => registry.execute(command.id),
-      }));
+
+  const repository = useRepositoryCommands(category, selectedFile ? '' : query, (file) => {
+    setSelectedFile(file);
+    setQuery('');
+    setActive(0);
+    setNotice('');
+    queueMicrotask(() => input.current?.focus());
+  });
+
+  const fileActions = useMemo<PaletteItem[]>(() => {
+    if (!selectedFile || !snapshot) return [];
+    const hasHeadCommit = !!snapshot.repository.head.oid;
+    const canEditWorking = !snapshot.repository.isBare && !busy;
+    const allActions: { item: PaletteItem; keywords: string }[] = [
+      {
+        keywords: 'file history log revisions commits',
+        item: {
+          key: `tracked-action:history:${selectedFile.pathBytes}`,
+          label: messages.trackedFileActionHistory,
+          description: formatMessage(messages.trackedFileActionHistoryDesc, {
+            path: selectedFile.path,
+          }),
+          available: hasHeadCommit,
+          execute: () => {
+            if (!useRepository.getState().snapshot?.repository.head.oid) return false;
+            onTrackedFileAction(selectedFile, 'history');
+            return true;
+          },
+        },
+      },
+      {
+        keywords: 'blame annotate attribution lines authors',
+        item: {
+          key: `tracked-action:blame:${selectedFile.pathBytes}`,
+          label: messages.trackedFileActionBlame,
+          description: formatMessage(messages.trackedFileActionBlameDesc, {
+            path: selectedFile.path,
+          }),
+          available: hasHeadCommit,
+          execute: () => {
+            if (!useRepository.getState().snapshot?.repository.head.oid) return false;
+            onTrackedFileAction(selectedFile, 'blame');
+            return true;
+          },
+        },
+      },
+      {
+        keywords: 'edit working file built-in editor code',
+        item: {
+          key: `tracked-action:edit:${selectedFile.pathBytes}`,
+          label: messages.trackedFileActionEdit,
+          description: messages.trackedFileActionEditDesc,
+          available: canEditWorking,
+          execute: () => {
+            const state = useRepository.getState();
+            if (!state.snapshot || state.snapshot.repository.isBare || state.busy) return false;
+            onTrackedFileAction(selectedFile, 'edit');
+            return true;
+          },
+        },
+      },
+      {
+        keywords: 'open external editor ide vscode code',
+        item: {
+          key: `tracked-action:external:${selectedFile.pathBytes}`,
+          label: messages.trackedFileActionExternalEditor,
+          description: formatMessage(messages.trackedFileActionExternalEditorDesc, {
+            path: selectedFile.path,
+          }),
+          available: canEditWorking,
+          execute: () => {
+            const state = useRepository.getState();
+            if (!state.snapshot || state.snapshot.repository.isBare || state.busy) return false;
+            onTrackedFileAction(selectedFile, 'externalEditor');
+            return true;
+          },
+        },
+      },
+    ];
+    const term = query.trim();
+    if (!term) return allActions.map((entry) => entry.item);
+    return fuzzysort
+      .go(term, allActions, {
+        keys: ['item.label', 'item.description', 'keywords'],
+        threshold: 0.1,
+      })
+      .map((result) => result.obj.item);
+  }, [selectedFile, snapshot, busy, messages, query, onTrackedFileAction]);
+
+  const repositoryDomain =
+    category === 'Branches' || category === 'Changed files' || category === 'Tracked files';
+  const results: PaletteItem[] = selectedFile
+    ? fileActions
+    : repositoryDomain
+      ? repository.items
+      : ranked.map(({ command }) => ({
+          key: command.id,
+          label: command.label,
+          description: [categoryLabel(command.category, messages), registry.shortcut(command.id)]
+            .filter(Boolean)
+            .join(' · '),
+          available: registry.available(command.id),
+          execute: () => registry.execute(command.id),
+        }));
   const index = Math.max(0, Math.min(active, results.length - 1));
   useEffect(() => {
     dialog.current
       ?.querySelector(`[data-command-index="${index}"]`)
       ?.scrollIntoView({ block: 'nearest' });
-  }, [index, query, category, results[index]?.key]);
+  }, [index, query, category, selectedFile?.pathBytes, results[index]?.key]);
+
   const execute = (item: PaletteItem) => {
     if (!item.available) {
-      setNotice('This command is unavailable in the current context.');
+      setNotice(messages.commandUnavailableNotice);
+      return;
+    }
+    if (item.keepOpen) {
+      if (!item.execute()) setNotice(messages.commandNoLongerAvailableNotice);
       return;
     }
     dialog.current?.close();
@@ -438,22 +704,52 @@ function Palette({ close }: { close: () => void }) {
     else {
       restoreFocus.current = true;
       dialog.current?.showModal();
-      setNotice('The command is no longer available.');
+      setNotice(messages.commandNoLongerAvailableNotice);
     }
   };
+
+  const leaveSelectedFile = () => {
+    setSelectedFile(null);
+    setQuery('');
+    setActive(0);
+    setNotice('');
+    queueMicrotask(() => input.current?.focus());
+  };
+
+  const selectCategory = (next: string) => {
+    setCategory(next);
+    setSelectedFile(null);
+    setNotice('');
+    setActive(0);
+  };
+
   return (
     <dialog
       ref={dialog}
       className="command-dialog"
-      aria-label="Command palette"
+      aria-label={messages.commandPaletteTitle}
       onCancel={(event) => {
         event.preventDefault();
         close();
       }}
     >
-      <h2>Command palette</h2>
+      <h2>{messages.commandPaletteTitle}</h2>
+      {selectedFile && (
+        <div className="command-file-context">
+          <button
+            type="button"
+            aria-label={messages.backToTrackedFiles}
+            onClick={leaveSelectedFile}
+          >
+            {messages.backButton}
+          </button>
+          <strong>
+            {formatMessage(messages.trackedFileActionsTitle, { path: selectedFile.path })}
+          </strong>
+        </div>
+      )}
       <label>
-        Search commands
+        {messages.searchCommandsLabel}
         <input
           ref={input}
           type="search"
@@ -472,6 +768,11 @@ function Palette({ close }: { close: () => void }) {
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || (event.key === 'Enter' && event.repeat)) return;
+            if (event.key === 'Backspace' && !query && selectedFile) {
+              event.preventDefault();
+              leaveSelectedFile();
+              return;
+            }
             if (event.key === 'ArrowDown') setActive(Math.min(results.length - 1, index + 1));
             else if (event.key === 'ArrowUp') setActive(Math.max(0, index - 1));
             else if (event.key === 'Home') setActive(0);
@@ -483,25 +784,80 @@ function Palette({ close }: { close: () => void }) {
           }}
         />
       </label>
-      <label>
-        Command category
-        <select
-          value={category}
-          onChange={(event) => {
-            setCategory(event.target.value);
-            setNotice('');
-            setActive(0);
-          }}
-        >
-          <option>All</option>
-          {[...new Set(commandIds.map((id) => commandCatalog[id].category))].map((item) => (
-            <option key={item}>{item}</option>
-          ))}
-          {repository.repoId && <option>Branches</option>}
-          {repository.repoId && <option>Changed files</option>}
-        </select>
-      </label>
-      <div role="listbox" aria-label="Commands" id="command-results" className="command-results">
+      {!selectedFile && (
+        <>
+          <label>
+            {messages.commandCategoryLabel}
+            <select value={category} onChange={(event) => selectCategory(event.target.value)}>
+              <option value="All">{messages.categoryAll}</option>
+              {[...new Set(commandIds.map((id) => commandCatalog[id].category))].map((item) => (
+                <option key={item} value={item}>
+                  {categoryLabel(item, messages)}
+                </option>
+              ))}
+              {repository.repoId && <option value="Branches">{messages.categoryBranches}</option>}
+              {repository.repoId && (
+                <option value="Changed files">{messages.categoryChangedFiles}</option>
+              )}
+              {repository.repoId && (
+                <option value="Tracked files">{messages.categoryTrackedFiles}</option>
+              )}
+            </select>
+          </label>
+          {repository.repoId && (
+            <div
+              className="command-domain-tabs"
+              role="tablist"
+              aria-label={messages.commandDomainsLabel}
+            >
+              {domainTabs.map((domain, tabIndex) => {
+                const selected = category === domain;
+                return (
+                  <button
+                    key={domain}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => {
+                      selectCategory(domain);
+                      queueMicrotask(() => input.current?.focus());
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowRight') {
+                        event.preventDefault();
+                        const next = domainTabs[(tabIndex + 1) % domainTabs.length]!;
+                        selectCategory(next);
+                        (
+                          event.currentTarget.parentElement?.children[
+                            (tabIndex + 1) % domainTabs.length
+                          ] as HTMLElement | undefined
+                        )?.focus();
+                      } else if (event.key === 'ArrowLeft') {
+                        event.preventDefault();
+                        const prevIndex = (tabIndex - 1 + domainTabs.length) % domainTabs.length;
+                        selectCategory(domainTabs[prevIndex]!);
+                        (
+                          event.currentTarget.parentElement?.children[prevIndex] as
+                            HTMLElement | undefined
+                        )?.focus();
+                      }
+                    }}
+                  >
+                    {categoryLabel(domain, messages)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+      <div
+        role="listbox"
+        aria-label={messages.commandsListLabel}
+        id="command-results"
+        className="command-results"
+      >
         {results.map((command, i) => (
           <div
             id={`command-result-${i}`}
@@ -521,52 +877,80 @@ function Palette({ close }: { close: () => void }) {
             <strong>{command.label}</strong>
             <span>
               {command.description}
-              {!command.available ? ' · Unavailable' : ''}
+              {!command.available ? ` · ${messages.commandUnavailableBadge}` : ''}
             </span>
           </div>
         ))}
       </div>
-      {repositoryDomain && repository.total > results.length && (
-        <p role="status">
-          Showing {results.length} of {repository.total} matches. Type more to narrow the list.
+      {!selectedFile && repositoryDomain && repository.loading && (
+        <p role="status" aria-live="polite">
+          {messages.loadingTrackedFiles}
         </p>
       )}
-      {!results.length && <p>No commands match.</p>}
-      {notice && <p role="status">{notice}</p>}
-      <p className="muted">Use the arrow keys to choose a result and Enter to open it.</p>
-      <button onClick={close}>Close</button>
+      {!selectedFile && repositoryDomain && repository.error && (
+        <p role="alert">{repository.error}</p>
+      )}
+      {!selectedFile &&
+        repositoryDomain &&
+        !repository.loading &&
+        repository.total > results.length && (
+          <p role="status" aria-live="polite">
+            {repository.truncated
+              ? formatMessage(messages.matchingSubsetCappedStatus, {
+                  shown: results.length,
+                  total: repository.total,
+                  limit: repository.trackedCap.toLocaleString(),
+                })
+              : formatMessage(messages.matchingSubsetStatus, {
+                  shown: results.length,
+                  total: repository.total,
+                })}
+          </p>
+        )}
+      {!results.length && !repository.loading && !repository.error && (
+        <p>
+          {category === 'Tracked files' && !selectedFile && !query.trim()
+            ? messages.noTrackedFiles
+            : messages.noCommandsMatch}
+        </p>
+      )}
+      {notice && (
+        <p role="status" aria-live="polite">
+          {notice}
+        </p>
+      )}
+      <p className="muted">{messages.paletteHelp}</p>
+      <button type="button" onClick={close}>
+        {messages.closeButton}
+      </button>
     </dialog>
   );
 }
+
 function KeymapEditor({ close }: { close: () => void }) {
+  const { messages } = useMessages();
   const registry = useCommands();
   useSyncExternalStore(registry.subscribe, registry.snapshot);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const previous = useRef(document.activeElement);
   const [draft, setDraft] = useState(registry.keymap.raw);
   const [error, setError] = useState(registry.keymap.error);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
-    input.current?.focus();
-    return () => {
-      if (previous.current instanceof HTMLElement && previous.current.isConnected)
-        previous.current.focus();
-    };
-  }, []);
+
+  useDialogFocusRestore(dialog, { initialFocus: input });
+
   return (
     <dialog
       ref={dialog}
       className="command-dialog"
-      aria-label="Keyboard shortcuts"
+      aria-label={messages.keyboardShortcutsTitle}
       onCancel={(event) => {
         event.preventDefault();
         close();
       }}
     >
-      <h2>Keyboard shortcuts</h2>
+      <h2>{messages.keyboardShortcutsTitle}</h2>
       <p>
         Map command IDs to shortcuts. Mod means Command on macOS and Control elsewhere. Missing
         entries inherit defaults; null disables a shortcut. Conflicts are checked on both platforms.
@@ -592,8 +976,13 @@ function KeymapEditor({ close }: { close: () => void }) {
         />
       </label>
       {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p role="status" aria-live="polite">
+          {notice}
+        </p>
+      )}
       <button
+        type="button"
         disabled={saving}
         onClick={async () => {
           setSaving(true);
@@ -601,7 +990,7 @@ function KeymapEditor({ close }: { close: () => void }) {
             await registry.saveBindings(draft);
             setDraft(registry.keymap.raw);
             setError('');
-            setNotice('Keyboard shortcuts saved.');
+            setNotice(messages.keyboardShortcutsSaved);
           } catch (reason) {
             setError(
               reason instanceof Error ? reason.message : 'Keyboard shortcuts could not be saved.',
@@ -612,9 +1001,10 @@ function KeymapEditor({ close }: { close: () => void }) {
           }
         }}
       >
-        Apply
+        {messages.applyButton}
       </button>
       <button
+        type="button"
         disabled={saving}
         onClick={() => {
           setDraft(emptyKeymap);
@@ -622,9 +1012,11 @@ function KeymapEditor({ close }: { close: () => void }) {
           setNotice('Apply to restore the default shortcuts.');
         }}
       >
-        Restore defaults
+        {messages.restoreDefaultsButton}
       </button>
-      <button onClick={close}>Close</button>
+      <button type="button" onClick={close}>
+        {messages.closeButton}
+      </button>
       <table>
         <caption>Active shortcuts</caption>
         <thead>
@@ -649,26 +1041,156 @@ function KeymapEditor({ close }: { close: () => void }) {
     </dialog>
   );
 }
+
 export function CommandControls() {
+  const { messages } = useMessages();
   const registry = useCommands();
   const [opened, setOpened] = useState(false);
   const [editing, setEditing] = useState(false);
+  const commandsOpener = useRef<HTMLButtonElement | null>(null);
+  const keybindingsOpener = useRef<HTMLButtonElement | null>(null);
+  const snapshot = useRepository((state) => state.snapshot);
+  const busy = useRepository((state) => (state.syncing ? undefined : state.busy));
+  const [inspectedFile, setInspectedFile] = useState<{
+    repoId: string;
+    headOid: string;
+    file: TrackedFileEntry;
+    mode: 'history' | 'blame';
+  }>();
+  const [editingFile, setEditingFile] = useState<{ repoId: string; file: TrackedFileEntry }>();
+  const [editorError, setEditorError] = useState<string>();
+
+  const activeRepoId = snapshot?.repository.id;
+  useEffect(() => {
+    setInspectedFile((current) => (current?.repoId === activeRepoId ? current : undefined));
+    setEditingFile((current) => (current?.repoId === activeRepoId ? current : undefined));
+    setEditorError(undefined);
+  }, [activeRepoId]);
+
+  const handleTrackedFileAction = (file: TrackedFileEntry, action: TrackedFileAction) => {
+    const current = useRepository.getState().snapshot;
+    if (!current) return;
+    const repoId = current.repository.id;
+    if (action === 'history' || action === 'blame') {
+      const headOid = current.repository.head.oid;
+      if (!headOid) return;
+      setInspectedFile({ repoId, headOid, file, mode: action });
+      return;
+    }
+    if (action === 'edit') {
+      setEditorError(undefined);
+      setEditingFile({ repoId, file });
+      return;
+    }
+    useRepository.setState({ error: undefined });
+    void window.openkraken
+      .request({
+        id: crypto.randomUUID(),
+        method: 'openInExternalEditor',
+        repoId,
+        pathBytes: file.pathBytes,
+      })
+      .then((result) => {
+        if (result.kind === 'error') useRepository.setState({ error: result.message });
+      })
+      .catch((reason: unknown) => {
+        useRepository.setState({
+          error: reason instanceof Error ? reason.message : String(reason),
+        });
+      });
+  };
+
+  const saveTrackedFile = async (repoId: string, options: SaveWorkingFile) => {
+    if (useRepository.getState().syncing) await waitForBackground();
+    if (useRepository.getState().snapshot?.repository.id !== repoId) return false;
+    if (useRepository.getState().busy) return false;
+    const id = crypto.randomUUID();
+    let saved = false;
+    useRepository.setState({ busy: id });
+    setEditorError(undefined);
+    try {
+      const result = await window.openkraken.request({
+        id,
+        method: 'saveWorkingFile',
+        repoId,
+        options,
+      });
+      if (result.kind === 'error') throw new Error(result.message);
+      if (result.kind === 'workingState') {
+        useRepository.setState({ workingState: result.state });
+        saved = true;
+      }
+    } catch (reason) {
+      setEditorError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      useRepository.setState({ busy: undefined });
+      if (useRepository.getState().snapshot?.repository.id === repoId)
+        await useRepository.getState().refreshStatus(false);
+    }
+    return saved;
+  };
+
   return (
     <>
-      <CommandButton command="app.commands" onClick={() => setOpened(true)}>
-        Commands
+      <CommandButton
+        command="app.commands"
+        onClick={(event) => {
+          commandsOpener.current = event.currentTarget;
+          setOpened(true);
+        }}
+      >
+        {messages.commandsButton}
       </CommandButton>
       <CommandButton
         command="app.keybindings"
-        onClick={async () => {
+        onClick={async (event) => {
+          keybindingsOpener.current = event.currentTarget;
           await registry.refresh();
           if (!document.querySelector('dialog[open]')) setEditing(true);
         }}
       >
-        Keybindings
+        {messages.keybindingsButton}
       </CommandButton>
-      {opened && <Palette close={() => setOpened(false)} />}
-      {editing && <KeymapEditor close={() => setEditing(false)} />}
+      {opened && (
+        <Palette close={() => setOpened(false)} onTrackedFileAction={handleTrackedFileAction} />
+      )}
+      {editing && (
+        <KeymapEditor
+          close={() => {
+            setEditing(false);
+            queueMicrotask(() => {
+              if (keybindingsOpener.current?.isConnected) keybindingsOpener.current.focus();
+            });
+          }}
+        />
+      )}
+      {inspectedFile && (
+        <TrackedFileInspectionHost
+          repoId={inspectedFile.repoId}
+          headOid={inspectedFile.headOid}
+          file={inspectedFile.file}
+          mode={inspectedFile.mode}
+          returnFocusTo={commandsOpener.current}
+          onClose={() => setInspectedFile(undefined)}
+        />
+      )}
+      {editingFile && (
+        <Suspense fallback={<p role="status">{messages.openingEditor}</p>}>
+          <WorkingFileEditor
+            key={`palette-edit:${editingFile.repoId}:${editingFile.file.pathBytes}`}
+            repoId={editingFile.repoId}
+            pathBytes={editingFile.file.pathBytes}
+            busy={!!busy}
+            error={editorError}
+            returnFocusTo={commandsOpener.current}
+            onClose={() => {
+              setEditingFile(undefined);
+              setEditorError(undefined);
+            }}
+            onSave={(options) => saveTrackedFile(editingFile.repoId, options)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

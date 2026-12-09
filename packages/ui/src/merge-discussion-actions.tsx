@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   formatGitLabSuggestion,
   providerMergeDiscussionActionSchema,
@@ -55,8 +56,8 @@ export function MergeDiscussionActionDialog({
   const [inspection, setInspection] = useState<Page>();
   const [inspectionPage, setInspectionPage] = useState(1);
   const [inspectedId, setInspectedId] = useState<string>();
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { ConflictDraft, ConflictPreview, ResolveConflict } from '@openkraken/ipc-contract';
 import { useRepository } from './store.js';
 import { WorkingFileDraftSession } from './working-file-draft.js';
@@ -111,9 +112,7 @@ export function ConflictEditor({
       setPending(false);
     }
   };
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     if (!document.editable) return;
     const worker = new MergeWorker();

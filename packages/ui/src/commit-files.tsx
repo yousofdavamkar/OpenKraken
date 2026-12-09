@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { useMessages } from './messages.js';
 import {
   elementMenuPoint,
   isContextMenuKey,
@@ -61,6 +62,7 @@ function CommitSignatureBadge({ signature }: { signature: CommitSignature }) {
   );
 }
 export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string }) {
+  const { messages } = useMessages();
   const [selected, setSelected] = useState<{
     pathBytes: string;
     initialHistory?: boolean;
@@ -120,7 +122,10 @@ export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string 
   return (
     <section aria-label="Commit file changes">
       {data?.signature && <CommitSignatureBadge signature={data.signature} />}
-      <h3>Changed files{data && ` · ${data.files.length}`}</h3>
+      <h3>
+        {messages.changedFilesHeading}
+        {data && ` · ${data.files.length}`}
+      </h3>
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading changed files…</p>}
       {data && (

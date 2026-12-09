@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Ref } from '@openkraken/ipc-contract';
 import { pointerMenuPoint, type MenuPoint } from './context-menu.js';
@@ -97,14 +98,7 @@ export function CommitReferencesDialog({
     estimateSize: () => 32,
     overscan: 6,
   });
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    filter.current?.focus();
-    return () => {
-      if (element.open) element.close();
-    };
-  }, []);
+  useDialogFocusRestore(dialog, { initialFocus: filter });
   const dismiss = () => {
     dialog.current?.close();
     close();

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type {
   GitFlowBranch,
   GitFlowConfig,
@@ -78,8 +80,8 @@ function GitFlowDialog({ repoId, close }: { repoId: string; close: () => void })
     }
   };
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     void load();
   }, []);
 
@@ -696,6 +698,7 @@ function GitFlowDialog({ repoId, close }: { repoId: string; close: () => void })
 }
 
 export function GitFlowControl() {
+  const { messages } = useMessages();
   const { snapshot, busy } = useRepository();
   const [open, setOpen] = useState(false);
   return (
@@ -705,7 +708,7 @@ export function GitFlowControl() {
         disabled={!snapshot || snapshot.repository.isBare || !!busy}
         onClick={() => setOpen(true)}
       >
-        Git-Flow
+        {messages.gitFlowButton}
       </CommandButton>
       {open && snapshot && (
         <GitFlowDialog repoId={snapshot.repository.id} close={() => setOpen(false)} />

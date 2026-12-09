@@ -25,6 +25,7 @@ import {
   initializeAgentStatus,
 } from './agent-status.js';
 import { initializeUserPreferences } from './user-preferences.js';
+import { useMessages } from './messages.js';
 import { CrashReporting } from './crash-reporting.js';
 import { reportRendererFailure } from './report-failure.js';
 import { RepositorySync } from './repository-sync.js';
@@ -60,6 +61,10 @@ import { RepositoryTabs } from './repository-tabs.js';
 import { useRepository } from './store.js';
 import './style.css';
 function App() {
+  const { language, messages } = useMessages();
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
   useEffect(() => {
     void window.openkraken
       .request({ id: crypto.randomUUID(), method: 'updatesStarted' })
@@ -109,6 +114,22 @@ function App() {
   const [terminalHidden, setTerminalHidden] = useState(false);
   const terminalCounter = useRef(0);
   const terminalHandle = useRef<TerminalHandle>(null);
+  const hadTerminals = useRef(false);
+  useEffect(() => {
+    if (hadTerminals.current && terminals.length === 0) {
+      const button = document.querySelector<HTMLButtonElement>(
+        '[data-command="repository.terminal"]',
+      );
+      if (
+        button &&
+        !button.disabled &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        button.focus();
+      }
+    }
+    hadTerminals.current = terminals.length > 0;
+  }, [terminals.length]);
   const openNewTerminal = () => {
     if (!snapshot || terminals.length >= MAX_TERMINAL_SESSIONS) return;
     const nextNumber = ++terminalCounter.current;
@@ -160,7 +181,17 @@ function App() {
   const repositoryName = snapshot?.repository.path.split(/[\\/]/).filter(Boolean).at(-1);
   return (
     <div className="app">
-      <header className="titlebar">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('main-content')?.focus();
+        }}
+      >
+        {messages.skipToMainContent}
+      </a>
+      <header className="titlebar" aria-label={messages.titleBarLandmark}>
         <div className="brand" title="OpenKraken">
           <span className="brand-icon" aria-hidden="true">
             ◈
@@ -184,24 +215,24 @@ function App() {
           <ProviderAccountsControl />
         </div>
       </header>
-      <div className="toolbar" role="toolbar" aria-label="Repository actions">
+      <div className="toolbar" role="toolbar" aria-label={messages.repositoryActionsToolbar}>
         <div className="toolbar-context">
           <div className="toolbar-picker">
-            <small>repository</small>
+            <small>{messages.toolbarRepository}</small>
             {snapshot ? (
               <h1 title={snapshot.repository.path}>{repositoryName}</h1>
             ) : (
-              <strong>No repository</strong>
+              <strong>{messages.toolbarNoRepository}</strong>
             )}
           </div>
           {snapshot && (
             <div className="toolbar-picker">
-              <small>branch</small>
+              <small>{messages.toolbarBranch}</small>
               <strong className="head" data-testid="head">
                 {head?.kind === 'branch'
                   ? head.ref.replace('refs/heads/', '')
-                  : `Detached · ${head?.oid.slice(0, 8)}`}
-                {!head?.oid && ' · unborn'}
+                  : `${messages.toolbarDetached} · ${head?.oid.slice(0, 8)}`}
+                {!head?.oid && ` · ${messages.toolbarUnborn}`}
               </strong>
             </div>
           )}
@@ -222,7 +253,7 @@ function App() {
               }
             }}
           >
-            Terminal
+            {messages.terminalButton}
           </CommandButton>
           <span hidden>
             <CommandButton
@@ -231,7 +262,7 @@ function App() {
               disabled={!snapshot || terminals.length >= MAX_TERMINAL_SESSIONS}
               onClick={openNewTerminal}
             >
-              New terminal
+              {messages.newTerminalButton}
             </CommandButton>
           </span>
           <span className="toolbar-separator" aria-hidden="true" />
@@ -271,23 +302,23 @@ function App() {
                 });
             }}
           >
-            Open in editor
+            {messages.openInEditorButton}
           </CommandButton>
           <CommandButton command="repository.clone" disabled={!!busy} onClick={openClone}>
-            Clone
+            {messages.cloneButton}
           </CommandButton>
           <CommandButton command="repository.open" onClick={open} disabled={!!busy}>
-            Open repository
+            {messages.openRepositoryToolbar}
           </CommandButton>
           <CommandButton command="repository.discover" onClick={openDiscover} disabled={!!busy}>
-            Scan folder
+            {messages.scanFolderToolbar}
           </CommandButton>
           <CommandButton
             command="repository.init"
             onClick={() => (init ? setInit(false) : beginInit())}
             disabled={!!busy}
           >
-            Initialize
+            {messages.initializeButton}
           </CommandButton>
           {snapshot && (
             <CommandButton
@@ -301,10 +332,12 @@ function App() {
               }
               disabled={!!busy}
             >
-              Refresh
+              {messages.refreshButton}
             </CommandButton>
           )}
-          {(busy || paging) && <button onClick={() => void cancel()}>Cancel</button>}
+          {(busy || paging) && (
+            <button onClick={() => void cancel()}>{messages.cancelButton}</button>
+          )}
         </div>
       </div>
       {clone && <CloneDialog close={() => setClone(false)} />}
@@ -324,7 +357,7 @@ function App() {
           }}
         >
           <label>
-            Initial branch{' '}
+            {messages.initialBranchLabel}{' '}
             <input
               ref={branchInput}
               autoFocus
@@ -334,7 +367,7 @@ function App() {
               maxLength={200}
             />
           </label>
-          <button disabled={!!busy}>Choose folder and initialize</button>
+          <button disabled={!!busy}>{messages.chooseFolderAndInitialize}</button>
           <button
             type="button"
             onClick={() => {
@@ -342,7 +375,7 @@ function App() {
               initLauncher.current?.focus();
             }}
           >
-            Cancel initialization
+            {messages.cancelInitialization}
           </button>
         </form>
       )}
@@ -354,22 +387,22 @@ function App() {
       {snapshot ? (
         <>
           <RepositorySync />
-          <main>
+          <main id="main-content" tabIndex={-1} aria-label={messages.mainWorkspaceLandmark}>
             <ReferenceSidebar />
-            <section className="history">
+            <section className="history" aria-label={messages.historyHeading}>
               <div className="panel-title">
-                <h2>History</h2>
+                <h2>{messages.historyHeading}</h2>
                 <span id="history-commit-count" data-testid="commit-count">
-                  {snapshot.commits.length.toLocaleString()} commits
-                  {snapshot.hasMore ? ' · more available' : ''}
+                  {snapshot.commits.length.toLocaleString()} {messages.commitsSuffix}
+                  {snapshot.hasMore ? ` · ${messages.moreAvailable}` : ''}
                 </span>
               </div>
               <History />
             </section>
-            <aside className="status">
+            <aside className="status" aria-label={messages.workingTreeAndDetailsLandmark}>
               {detail && (
-                <section className="commit-detail" aria-label="Commit details">
-                  <button onClick={() => setDetail()}>Close details</button>
+                <section className="commit-detail" aria-label={messages.commitDetailsRegion}>
+                  <button onClick={() => setDetail()}>{messages.closeDetailsButton}</button>
                   <h2>{detail.summary}</h2>
                   <code>{detail.oid}</code>
                   <p>
@@ -397,7 +430,13 @@ function App() {
             </aside>
           </main>
           {terminals.length > 0 && (
-            <Suspense fallback={<div role="status">Loading terminal…</div>}>
+            <Suspense
+              fallback={
+                <div role="status" aria-live="polite">
+                  {messages.loadingTerminal}
+                </div>
+              }
+            >
               <TerminalPanel
                 ref={terminalHandle}
                 sessions={terminals}
@@ -414,18 +453,20 @@ function App() {
               />
             </Suspense>
           )}
-          <footer>
+          <footer aria-label={messages.statusBarLandmark}>
             <span>
-              {snapshot.repository.state === 'clean' ? 'Ready' : snapshot.repository.state}
-              {snapshot.repository.isShallow ? ' · shallow history' : ''}
-              {snapshot.repository.isSparse ? ' · sparse checkout' : ''}
+              {snapshot.repository.state === 'clean'
+                ? messages.statusReady
+                : snapshot.repository.state}
+              {snapshot.repository.isShallow ? ` · ${messages.statusShallowHistory}` : ''}
+              {snapshot.repository.isSparse ? ` · ${messages.statusSparseCheckout}` : ''}
             </span>
             <ConflictPredictionBadge />
             <AgentStatusFooterBadge />
             <span>
               {snapshot.status.upstream
                 ? `${snapshot.status.upstream} · ↑${snapshot.status.ahead} ↓${snapshot.status.behind}`
-                : 'Local repository'}
+                : messages.statusLocalRepository}
             </span>
           </footer>
         </>
@@ -442,8 +483,8 @@ function App() {
       )}
       <ActivityToast />
       {busy && (
-        <div className="activity" role="status">
-          Reading repository…
+        <div className="activity" role="status" aria-live="polite">
+          {messages.readingRepository}
         </div>
       )}
     </div>

@@ -1,5 +1,7 @@
 import { CommandButton } from './commands.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { StashState, WorkingState, StashActionOptions } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 function StashDialog({
@@ -36,8 +38,8 @@ function StashDialog({
     if (result.kind === 'error') throw new Error(result.message);
     if (result.kind === 'stashes') setStashes(result.state);
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     void load().catch((e: unknown) => setError(String(e)));
   }, []);
   const entries = work.status.entries.filter(
@@ -320,6 +322,7 @@ function StashDialog({
   );
 }
 export function Stashes() {
+  const { messages } = useMessages();
   const { snapshot, workingState, busy, syncing } = useRepository();
   const [opened, setOpened] = useState<WorkingState>();
   if (!snapshot || snapshot.repository.isBare) return null;
@@ -330,7 +333,7 @@ export function Stashes() {
         disabled={!workingState || (!!busy && !syncing)}
         onClick={() => setOpened(workingState)}
       >
-        Stashes
+        {messages.stashesButton}
       </CommandButton>
       {opened && (
         <StashDialog

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import {
   providerAzureWorkItemCommentIntentSchema,
@@ -39,8 +40,8 @@ function AzureWorkItemCommentDialog({
   const [changed, setChanged] = useState(false);
   const [observed, setObserved] = useState<ProviderAzureWorkItemComment[]>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   sshKeyFileNameSchema,
   sshKeyTitleSchema,
@@ -74,9 +75,9 @@ export function SshKeysDialog({ close }: { close: () => void }) {
     }
   };
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     alive.current = true;
-    dialog.current?.showModal();
     void loadAll();
     return () => {
       alive.current = false;

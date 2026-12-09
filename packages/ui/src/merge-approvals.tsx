@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import type {
   ProviderMergeApprovals,
@@ -142,8 +143,8 @@ function ApprovalAction({
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const [inspection, setInspection] = useState<ProviderMergeApprovals>();
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

@@ -1,6 +1,7 @@
 import { useMergeDraft } from './merge-draft.js';
 import { MergeDraftClose } from './merge-draft-close.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerMergePullSchema,
   type ProviderMergeMethod,
@@ -65,8 +66,8 @@ export function GitHubMergeDialog({
   const [confirmEnqueue, setConfirmEnqueue] = useState(false);
   const [enqueuedEntry, setEnqueuedEntry] = useState<ProviderMergeQueueEntry>();
   const [enqueueUncertain, setEnqueueUncertain] = useState(false);
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       cancelled.current = true;
       if (request.current) void window.openkraken.cancel(request.current);

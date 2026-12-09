@@ -5,8 +5,10 @@ import { SavedPullDrafts } from './saved-pull-drafts.js';
 import { SavedIssueDrafts } from './saved-issue-drafts.js';
 import { SavedReviewDrafts } from './saved-review-drafts.js';
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { useEffect, useRef, useState } from 'react';
-import type { ProviderAccounts, Request } from '@openkraken/ipc-contract';
+import type { ProviderAccount, ProviderAccounts, Request } from '@openkraken/ipc-contract';
 import { GitLabSignIn } from './gitlab-sign-in.js';
 import { GitHubSignIn } from './github-sign-in.js';
 import { BitbucketSignIn } from './bitbucket-sign-in.js';
@@ -42,9 +44,9 @@ function AccountsDialog({ close }: { close: () => void }) {
       if (alive.current) setPending(false);
     }
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     alive.current = true;
-    dialog.current?.showModal();
     void perform({ id: crypto.randomUUID(), method: 'providerAccounts' });
     return () => {
       alive.current = false;
@@ -291,11 +293,12 @@ function AccountsDialog({ close }: { close: () => void }) {
   );
 }
 export function ProviderAccountsControl() {
+  const { messages } = useMessages();
   const [open, setOpen] = useState(false);
   return (
     <>
       <CommandButton command="providers.accounts" onClick={() => setOpen(true)}>
-        Provider accounts
+        {messages.providerAccountsButton}
       </CommandButton>
       {open && <AccountsDialog close={() => setOpen(false)} />}
     </>
