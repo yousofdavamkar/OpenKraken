@@ -2142,8 +2142,8 @@ button {
 
 /* Title strip with the repository tab and app utilities. */
 header.titlebar {
-  min-height: 0;
-  height: 36px;
+  min-height: 36px;
+  height: auto;
   padding: 0 8px 0 0;
   gap: 0;
   align-items: stretch;
@@ -2151,32 +2151,34 @@ header.titlebar {
   border-bottom: 1px solid var(--borderMuted);
 }
 .titlebar .brand {
-  gap: 8px;
-  padding: 0 10px;
-  font-size: 13px;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.2px;
 }
 .titlebar .brand-icon {
-  font-size: 18px;
+  font-size: 16px;
 }
 .repo-tabs {
   display: flex;
   align-items: flex-end;
-  /* Tabs give way to the title bar tools and scroll when they do not fit. */
-  flex: 0 1 auto;
-  min-width: 0;
+  /* Tabs keep room for active repositories and scroll when many are open. */
+  flex: 1 1 220px;
+  min-width: 140px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
 .repo-tab {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 30px;
   max-width: 240px;
-  padding: 0 18px;
+  padding: 0 10px;
   border-radius: 6px 6px 0 0;
   color: var(--secondary);
   white-space: nowrap;
@@ -2199,11 +2201,10 @@ header.titlebar {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 1px;
-  flex: 1 0 auto;
+  flex-wrap: wrap;
+  gap: 0;
+  flex: 0 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .titlebar-tools > button,
 .titlebar-tools > label {
@@ -2212,8 +2213,8 @@ header.titlebar {
   border: none;
   background: transparent;
   color: var(--secondary);
-  padding: 4px 5px;
-  font-size: 11px;
+  padding: 3px 4px;
+  font-size: 10.5px;
 }
 .titlebar-tools > button:hover {
   background: var(--control);
@@ -2224,12 +2225,12 @@ header.titlebar {
 .toolbar {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  height: 58px;
-  padding: 0 10px;
+  gap: 4px 10px;
+  min-height: 58px;
+  padding: 3px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--borderMuted);
 }
@@ -2238,7 +2239,7 @@ header.titlebar {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex: 0 1 300px;
+  flex: 0 1 220px;
 }
 .toolbar-picker {
   display: flex;
@@ -2281,14 +2282,13 @@ header.titlebar {
 }
 .toolbar-primary {
   flex: 0 1 auto;
+  flex-wrap: wrap;
   justify-content: center;
 }
 .toolbar-secondary {
   flex: 0 1 auto;
   justify-content: flex-end;
   flex-wrap: wrap;
-  max-height: 58px;
-  overflow: hidden;
 }
 .toolbar-separator {
   width: 1px;
