@@ -474,7 +474,7 @@ function IssueComments({ target, number }: { target: RepositorySelection; number
                   </p>
                 )}
                 <pre>{comment.body || 'Empty comment'}</pre>
-                {!('provider' in comment && comment.system) && (
+                {!('provider' in comment && comment.provider === 'gitlab' && comment.system) && (
                   <div className="dialog-actions">
                     <button type="button" onClick={() => setEditing(comment)}>
                       Edit {singular} #{comment.id}

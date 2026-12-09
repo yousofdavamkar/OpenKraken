@@ -107,7 +107,7 @@ export const externalToolsStateSchema = z
     diff: externalDiffSelectionSchema,
     detectedEditors: z.array(detectedExternalToolSchema).max(32),
     detectedDiffTools: z.array(detectedExternalToolSchema).max(32),
-    warning: z.enum(['corrupt', 'unreadable']).nullable(),
+    warning: z.enum(['corrupt', 'unreadable', 'unsupported-version']).nullable(),
   })
   .strict();
 export type ExternalToolsState = z.infer<typeof externalToolsStateSchema>;

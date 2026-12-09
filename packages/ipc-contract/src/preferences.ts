@@ -52,7 +52,7 @@ export type UserPreferencesSettings = z.infer<typeof userPreferencesSettingsSche
 export const userPreferencesStateSchema = userPreferencesSettingsSchema
   .extend({
     initialized: z.boolean(),
-    warning: z.enum(['corrupt', 'unreadable']).nullable(),
+    warning: z.enum(['corrupt', 'unreadable', 'unsupported-version']).nullable(),
   })
   .strict();
 export type UserPreferencesState = z.infer<typeof userPreferencesStateSchema>;

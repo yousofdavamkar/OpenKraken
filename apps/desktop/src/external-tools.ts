@@ -164,7 +164,7 @@ export function resolveRepoRelativePath(
     throw new Error('External tools require a valid UTF-8 file path.');
   if (/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(relPath))
     throw new Error('File path contains disallowed control characters.');
-  if (relPath.startsWith('/') || (platform !== 'win32' && relPath.includes('\\')))
+  if (relPath.startsWith('/') || relPath.includes('\\') || relPath.includes(':'))
     throw new Error('File path must be repository-relative.');
   const segments = relPath.split('/');
   if (

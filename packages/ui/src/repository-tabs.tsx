@@ -22,6 +22,8 @@ const warnings: Record<NonNullable<RepositoryTabsState['warning']>, string> = {
   unreadable: 'Saved tabs could not be read. Tabs from this session will not be restored.',
   corrupt: 'Saved tabs were damaged and have been reset. A copy is kept in the profile.',
   unsaved: 'Tabs could not be saved. They may not be restored after a restart.',
+  'unsupported-version':
+    'Saved tabs were written by a newer version of OpenKraken and are preserved read-only.',
 };
 
 /**

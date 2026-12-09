@@ -197,9 +197,11 @@ function ActivityDialog({ close }: { close: () => void }) {
       </p>
       {state?.warning && (
         <p role="alert">
-          {state.warning === 'unavailable'
-            ? 'Saved history could not be loaded. Session activity is available, but cannot be saved. Check the activity file before restarting.'
-            : 'Activity could not be saved. Session activity is available; recent entries may be missing after restart.'}
+          {state.warning === 'unsupported-version'
+            ? 'Saved activity was written by a newer version of OpenKraken and is preserved read-only. Session activity is available but will not overwrite the saved file.'
+            : state.warning === 'unavailable'
+              ? 'Saved history could not be loaded. Session activity is available, but cannot be saved. Check the activity file before restarting.'
+              : 'Activity could not be saved. Session activity is available; recent entries may be missing after restart.'}
         </p>
       )}
       {error && (

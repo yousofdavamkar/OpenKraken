@@ -317,12 +317,12 @@ export async function stageAppImageUpdate(
   };
 }
 
-/** Called after startup: discard interrupted staging or acknowledge the new app version. */
+/** Called after startup: discard interrupted staging, restore a missing target, or acknowledge the new app version. */
 export async function recoverAppImageUpdate(
   target: string,
   version: string,
   signal = new AbortController().signal,
-): Promise<'none' | 'discarded' | 'confirmed'> {
+): Promise<'none' | 'discarded' | 'confirmed' | 'restored'> {
   const folder = targetPath(target);
   if (!(await exists(folder))) return 'none';
   await directory(dirname(target));
@@ -361,6 +361,30 @@ export async function recoverAppImageUpdate(
   const backup = folder + '/previous.AppImage';
   const staged = folder + '/next.AppImage';
   const hasBackup = await exists(backup);
+  const hasStaged = await exists(staged);
+  if (!(await exists(target))) {
+    // Interrupted replacement/restore left the target absent while the verified predecessor exists.
+    if (!hasBackup) fail();
+    if (!matches(await imageDigest(backup, transaction.arch, signal, 1), transaction.previous))
+      fail();
+    if (
+      hasStaged &&
+      !matches(await imageDigest(staged, transaction.arch, signal, 1), transaction.next)
+    )
+      fail();
+    signal.throwIfAborted();
+    await rename(backup, target);
+    await syncDirectory(dirname(target));
+    await syncDirectory(folder);
+    if (!matches(await imageDigest(target, transaction.arch, signal, 1), transaction.previous))
+      fail();
+    signal.throwIfAborted();
+    if (hasStaged) await unlink(staged);
+    await unlink(folder + '/transaction.json');
+    await rmdir(folder);
+    await syncDirectory(dirname(target));
+    return 'restored';
+  }
   const targetInfo = await lstat(target);
   const backupInfo = hasBackup ? await lstat(backup) : null;
   const linked =
@@ -379,7 +403,7 @@ export async function recoverAppImageUpdate(
     )
   )
     fail();
-  if (await exists(staged)) {
+  if (hasStaged) {
     if (!matches(await imageDigest(staged, transaction.arch, signal), transaction.next)) fail();
   }
   // A parent or helper can exit after a rename but before syncing either directory.
@@ -388,7 +412,7 @@ export async function recoverAppImageUpdate(
   await syncDirectory(folder);
   signal.throwIfAborted();
   if (hasBackup) await unlink(backup);
-  if (await exists(staged)) await unlink(staged);
+  if (hasStaged) await unlink(staged);
   await unlink(folder + '/transaction.json');
   await rmdir(folder);
   await syncDirectory(dirname(target));
@@ -403,8 +427,10 @@ export async function rollbackAppImageUpdate(target: string) {
   if (names.some((name) => !['previous.AppImage', 'transaction.json'].includes(name))) fail();
   const signal = new AbortController().signal;
   const backup = folder + '/previous.AppImage';
+  const targetExists = await exists(target);
   if (
-    !matches(await imageDigest(target, transaction.arch, signal), transaction.next) ||
+    (targetExists &&
+      !matches(await imageDigest(target, transaction.arch, signal), transaction.next)) ||
     !matches(await imageDigest(backup, transaction.arch, signal), transaction.previous)
   )
     fail();

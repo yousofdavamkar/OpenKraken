@@ -41,7 +41,7 @@ const hasCustom = (value: z.infer<typeof settings>) =>
 export const appearanceSettingsSchema = settings.refine(hasCustom, 'Custom mode requires a theme.');
 export const appearancePreferencesSchema = settings
   .extend({
-    warning: z.enum(['corrupt', 'unreadable']).nullable(),
+    warning: z.enum(['corrupt', 'unreadable', 'unsupported-version']).nullable(),
   })
   .refine(hasCustom, 'Custom mode requires a theme.');
 export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>;

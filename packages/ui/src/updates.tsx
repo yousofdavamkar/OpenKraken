@@ -11,6 +11,8 @@ const failures: Record<NonNullable<UpdateState['error']>, string> = {
   'invalid-release': 'The release signature or validity period could not be verified.',
   rollback: 'The server returned older or conflicting release metadata. The update was rejected.',
   storage: 'Update storage is unavailable or changed outside the app. Restart before trying again.',
+  'unsupported-version':
+    'Update storage was written by a newer version of OpenKraken and was preserved read-only. Upgrade OpenKraken before changing update state.',
   integrity: 'The download did not match the signed release. The incomplete file was discarded.',
   cancelled: 'Update transfer cancelled.',
   timeout: 'The update transfer timed out. Try checking again.',
@@ -208,6 +210,7 @@ function UpdatesDialog({
               disabled={
                 !!state.automatic.warning ||
                 state.error === 'storage' ||
+                state.error === 'unsupported-version' ||
                 ['preparing', 'restart-ready', 'installed'].includes(state.phase)
               }
               onChange={(event) => void saveAutomatic(event.target.checked)}
@@ -221,8 +224,9 @@ function UpdatesDialog({
           {savingAutomatic && <p>Saving update preference…</p>}
           {state.automatic.warning && (
             <p role="alert">
-              Automatic checks stopped because their settings are unavailable or changed. Restart
-              and review the setting before enabling them again.
+              {state.automatic.warning === 'unsupported-version'
+                ? 'Automatic update settings were written by a newer version of OpenKraken and are preserved read-only.'
+                : 'Automatic checks stopped because their settings are unavailable or changed. Restart and review the setting before enabling them again.'}
             </p>
           )}
         </div>

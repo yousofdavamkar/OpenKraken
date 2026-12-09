@@ -91,7 +91,7 @@ export type ActivityEntry = z.infer<typeof activityEntrySchema>;
 export const activityStateSchema = z
   .object({
     entries: z.array(activityEntrySchema).max(500),
-    warning: z.enum(['unavailable', 'unsaved']).nullable(),
+    warning: z.enum(['unavailable', 'unsaved', 'unsupported-version']).nullable(),
   })
   .strict();
 export type ActivityState = z.infer<typeof activityStateSchema>;

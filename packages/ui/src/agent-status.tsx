@@ -192,7 +192,11 @@ function AgentStatusDialog({
         <input
           type="checkbox"
           checked={enabled}
-          disabled={saving || liveState.warning === 'unreadable'}
+          disabled={
+            saving ||
+            liveState.warning === 'unreadable' ||
+            liveState.warning === 'unsupported-version'
+          }
           onChange={(event) => {
             setEnabled(event.target.checked);
             setStatusMessage('');
@@ -264,9 +268,11 @@ function AgentStatusDialog({
 
       {liveState.warning && (
         <p role="alert">
-          {liveState.warning === 'corrupt'
-            ? 'Saved settings are damaged. Apply will preserve a backup before repairing them.'
-            : 'Saved settings cannot be read. Check the settings file and restart before saving.'}
+          {liveState.warning === 'unsupported-version'
+            ? 'Saved settings were written by a newer version of OpenKraken and are preserved read-only. Upgrade OpenKraken before saving changes.'
+            : liveState.warning === 'corrupt'
+              ? 'Saved settings are damaged. Apply will preserve a backup before repairing them.'
+              : 'Saved settings cannot be read. Check the settings file and restart before saving.'}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -279,7 +285,11 @@ function AgentStatusDialog({
         <button
           type="button"
           className="primary"
-          disabled={saving || liveState.warning === 'unreadable'}
+          disabled={
+            saving ||
+            liveState.warning === 'unreadable' ||
+            liveState.warning === 'unsupported-version'
+          }
           onClick={() => void save()}
         >
           Apply

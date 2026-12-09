@@ -235,7 +235,11 @@ export class AgentStatusService {
   }
 
   private buildState(
-    saved: { revision: number; enabled: boolean; warning: 'corrupt' | 'unreadable' | null },
+    saved: {
+      revision: number;
+      enabled: boolean;
+      warning: 'corrupt' | 'unreadable' | 'unsupported-version' | null;
+    },
     canonicalPath: string | undefined,
   ): AgentStatusState {
     const running = this.isRunning;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { detectUnsupportedFutureVersion } from './profile-version.js';
 import {
   activityActions,
   activityEntrySchema,
@@ -46,7 +47,14 @@ export class ActivityLog {
     try {
       this.source = await this.readSource();
       if (this.source === null) return;
-      this.entries = diskSchema.parse(JSON.parse(this.source)).entries;
+      const parsed: unknown = JSON.parse(this.source);
+      if (detectUnsupportedFutureVersion(parsed, 1) !== null) {
+        this.entries = [];
+        this.unavailable = true;
+        this.warning = 'unsupported-version';
+        return;
+      }
+      this.entries = diskSchema.parse(parsed).entries;
       if (new Set(this.entries.map((entry) => entry.id)).size !== this.entries.length)
         throw new Error('Duplicate activity identities');
       let interrupted = false;
@@ -89,7 +97,12 @@ export class ActivityLog {
         await this.persist(structuredClone(this.entries));
         this.warning = null;
       } catch {
-        this.warning = this.unavailable ? 'unavailable' : 'unsaved';
+        this.warning =
+          this.warning === 'unsupported-version'
+            ? 'unsupported-version'
+            : this.unavailable
+              ? 'unavailable'
+              : 'unsaved';
       }
       this.changed();
     });

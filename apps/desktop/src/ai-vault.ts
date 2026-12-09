@@ -83,6 +83,9 @@ export class AiVault {
       if (!bytes.length || bytes.length > MAX_BYTES)
         throw new AiCredentialError('CREDENTIAL_INVALID');
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
+      const dirInfo = await lstat(this.directory);
+      if (!dirInfo.isDirectory() || (process.platform !== 'win32' && (dirInfo.mode & 0o077) !== 0))
+        throw new AiCredentialError('CREDENTIAL_IO');
       const handle = await open(temporary, 'wx', 0o600);
       try {
         await handle.writeFile(bytes);
@@ -107,7 +110,13 @@ export class AiVault {
       const filePath = this.path(slot);
       try {
         const info = await lstat(filePath);
-        return info.isFile() && info.size > 0 && info.size <= MAX_BYTES;
+        return (
+          info.isFile() &&
+          info.nlink === 1 &&
+          info.size > 0 &&
+          info.size <= MAX_BYTES &&
+          (process.platform === 'win32' || (info.mode & 0o077) === 0)
+        );
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
         return false;
@@ -132,7 +141,12 @@ export class AiVault {
       }
       try {
         const metadata = await file.stat();
-        if (!metadata.isFile() || metadata.size > MAX_BYTES)
+        if (
+          !metadata.isFile() ||
+          metadata.nlink !== 1 ||
+          metadata.size > MAX_BYTES ||
+          (process.platform !== 'win32' && (metadata.mode & 0o077) !== 0)
+        )
           throw new AiCredentialError('CREDENTIAL_INVALID');
         const bytes = Buffer.alloc(MAX_BYTES + 1);
         let length = 0;

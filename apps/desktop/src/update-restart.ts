@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { syncDirectory } from './update-transfer.js';
 
 const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 export type InstalledUpdate = {
@@ -35,15 +36,23 @@ export async function prepareUpdateRestart(directory: string, source: string) {
   if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('Unavailable bundled helper');
   const data = await readFile(source);
   if (data.length !== info.size) throw new Error('Changed bundled helper');
-  const file = await open(temporary, 'wx', 0o700);
+  let created = false;
   try {
-    await file.writeFile(data);
-    await file.sync();
+    const file = await open(temporary, 'wx', 0o700);
+    created = true;
+    try {
+      await file.writeFile(data);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    if (hash(await readFile(temporary)) !== hash(data)) throw new Error('Changed restart helper');
+    await rename(temporary, helper);
+    created = false;
+    await syncDirectory(directory);
   } finally {
-    await file.close();
+    if (created) await unlink(temporary).catch(() => {});
   }
-  if (hash(await readFile(temporary)) !== hash(data)) throw new Error('Changed restart helper');
-  await rename(temporary, helper);
   return helper;
 }
 

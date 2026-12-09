@@ -67,7 +67,7 @@ export const agentStatusStateSchema = z
     port: z.number().int().min(1).max(65535).nullable(),
     hookConfigPath: z.string().max(4096).nullable(),
     sessions: z.array(agentSessionSchema).max(32),
-    warning: z.enum(['corrupt', 'unreadable']).nullable(),
+    warning: z.enum(['corrupt', 'unreadable', 'unsupported-version']).nullable(),
     runtimeError: z.string().max(512).nullable(),
   })
   .strict();

@@ -81,7 +81,7 @@ export type DiagnosticEntry = z.infer<typeof diagnosticEntrySchema>;
 export const diagnosticsStateSchema = z
   .object({
     entries: z.array(diagnosticEntrySchema).max(768),
-    warning: z.enum(['unavailable', 'changed']).nullable(),
+    warning: z.enum(['unavailable', 'changed', 'unsupported-version']).nullable(),
     dropped: z.number().int().nonnegative(),
   })
   .strict();

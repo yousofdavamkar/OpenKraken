@@ -250,9 +250,11 @@ export {
 
 export const oidSchema = z.string().regex(objectIdPattern);
 export const headSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('branch'), ref: z.string(), oid: oidSchema.optional() }),
-  z.object({ kind: z.literal('detached'), oid: oidSchema }),
+  z.object({ kind: z.literal('branch'), ref: z.string(), oid: oidSchema.optional() }).strict(),
+  z.object({ kind: z.literal('detached'), oid: oidSchema }).strict(),
 ]);
+// Intentionally strip mode (never passthrough): outbound rich ref records from the
+// untrusted Git utility process strip extra keys rather than dropping the entire snapshot.
 export const refSchema = z.object({
   name: z.string(),
   shortName: z.string(),
@@ -269,60 +271,74 @@ export const refSchema = z.object({
       behind: z.number().int().nonnegative(),
       gone: z.boolean(),
     })
+    .strict()
     .optional(),
 });
-export const signatureSchema = z.object({
-  name: z.string(),
-  email: z.string(),
-  time: z.number().int(),
-  tzOffsetMin: z.number().int(),
-});
-export const commitSchema = z.object({
-  oid: oidSchema,
-  parents: z.array(oidSchema),
-  author: signatureSchema,
-  committer: signatureSchema,
-  summary: z.string(),
-  body: z.string(),
-  isStash: z.boolean(),
-});
-export const statusEntrySchema = z.object({
-  path: z.string(),
-  pathBytes: z.string(),
-  origPath: z.string().optional(),
-  origPathBytes: z.string().optional(),
-  index: z.string(),
-  worktree: z.string(),
-  submodule: z.string(),
-  kind: z.enum(['ordinary', 'rename', 'untracked', 'ignored', 'conflict']),
-  stages: z.object({ base: z.string(), ours: z.string(), theirs: z.string() }).optional(),
-});
-export const statusSchema = z.object({
-  entries: z.array(statusEntrySchema),
-  ahead: z.number().int(),
-  behind: z.number().int(),
-  upstream: z.string().optional(),
-});
-export const repositorySchema = z.object({
-  id: z.string(),
-  path: z.string(),
-  gitDir: z.string(),
-  commonDir: z.string(),
-  isBare: z.boolean(),
-  isShallow: z.boolean(),
-  isSparse: z.boolean(),
-  head: headSchema,
-  state: z.enum([
-    'clean',
-    'merging',
-    'rebasing',
-    'rebasing-interactive',
-    'cherry-picking',
-    'reverting',
-    'bisecting',
-    'applying-mailbox',
-  ]),
-});
+export const signatureSchema = z
+  .object({
+    name: z.string(),
+    email: z.string(),
+    time: z.number().int(),
+    tzOffsetMin: z.number().int(),
+  })
+  .strict();
+export const commitSchema = z
+  .object({
+    oid: oidSchema,
+    parents: z.array(oidSchema),
+    author: signatureSchema,
+    committer: signatureSchema,
+    summary: z.string(),
+    body: z.string(),
+    isStash: z.boolean(),
+  })
+  .strict();
+export const statusEntrySchema = z
+  .object({
+    path: z.string(),
+    pathBytes: z.string(),
+    origPath: z.string().optional(),
+    origPathBytes: z.string().optional(),
+    index: z.string(),
+    worktree: z.string(),
+    submodule: z.string(),
+    kind: z.enum(['ordinary', 'rename', 'untracked', 'ignored', 'conflict']),
+    stages: z
+      .object({ base: z.string(), ours: z.string(), theirs: z.string() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export const statusSchema = z
+  .object({
+    entries: z.array(statusEntrySchema),
+    ahead: z.number().int(),
+    behind: z.number().int(),
+    upstream: z.string().optional(),
+  })
+  .strict();
+export const repositorySchema = z
+  .object({
+    id: z.string(),
+    path: z.string(),
+    gitDir: z.string(),
+    commonDir: z.string(),
+    isBare: z.boolean(),
+    isShallow: z.boolean(),
+    isSparse: z.boolean(),
+    head: headSchema,
+    state: z.enum([
+      'clean',
+      'merging',
+      'rebasing',
+      'rebasing-interactive',
+      'cherry-picking',
+      'reverting',
+      'bisecting',
+      'applying-mailbox',
+    ]),
+  })
+  .strict();
 export const operationStateSchema = z
   .object({
     kind: z.enum(['none', 'merge', 'rebase', 'cherry-pick', 'revert', 'am', 'bisect']),
@@ -336,6 +352,7 @@ export const operationStateSchema = z
     branchRef: z.string().optional(),
     progress: z
       .object({ current: z.number().int().nonnegative(), total: z.number().int().positive() })
+      .strict()
       .optional(),
   })
   .strict();
@@ -353,7 +370,7 @@ export const mergePredictionSchema = z
     target: oidSchema,
     tree: oidSchema,
     clean: z.boolean(),
-    paths: z.array(z.object({ path: z.string(), pathBytes: z.string() })).max(10000),
+    paths: z.array(z.object({ path: z.string(), pathBytes: z.string() }).strict()).max(10000),
   })
   .strict();
 export type MergePrediction = z.infer<typeof mergePredictionSchema>;
@@ -449,18 +466,20 @@ export function graphRefVisibility(view: GraphView): (name: string) => boolean {
   return (name) => !hidden.has(name);
 }
 
-export const snapshotSchema = z.object({
-  view: graphViewSchema,
-  worktrees: worktreeStateSchema.optional(),
-  pinnedOid: oidSchema.optional(),
-  repository: repositorySchema,
-  refs: z.array(refSchema),
-  status: statusSchema,
-  commits: z.array(commitSchema),
-  hasMore: z.boolean(),
-  cursor: z.string().uuid(),
-  elapsedMs: z.number(),
-});
+export const snapshotSchema = z
+  .object({
+    view: graphViewSchema,
+    worktrees: worktreeStateSchema.optional(),
+    pinnedOid: oidSchema.optional(),
+    repository: repositorySchema,
+    refs: z.array(refSchema),
+    status: statusSchema,
+    commits: z.array(commitSchema),
+    hasMore: z.boolean(),
+    cursor: z.string().uuid(),
+    elapsedMs: z.number(),
+  })
+  .strict();
 const requestId = z.string().uuid();
 const historyRequests = [
   z
@@ -493,18 +512,20 @@ export const commitOptionsSchema = z
   })
   .strict();
 export type CommitOptions = z.infer<typeof commitOptionsSchema>;
-export const workingStateSchema = z.object({
-  operation: operationStateSchema.optional(),
-  revision: z.string().regex(/^[0-9a-f]{64}$/),
-  messageTemplate: z.string().optional(),
-  amendMessage: z.string().optional(),
-  signing: z.boolean().optional(),
-  commitWarning: z.string().optional(),
-  status: statusSchema,
-  head: headSchema,
-  undo: z.object({ id: requestId, label: z.string() }).optional(),
-  redo: z.object({ id: requestId, label: z.string() }).optional(),
-});
+export const workingStateSchema = z
+  .object({
+    operation: operationStateSchema.optional(),
+    revision: z.string().regex(/^[0-9a-f]{64}$/),
+    messageTemplate: z.string().optional(),
+    amendMessage: z.string().optional(),
+    signing: z.boolean().optional(),
+    commitWarning: z.string().optional(),
+    status: statusSchema,
+    head: headSchema,
+    undo: z.object({ id: requestId, label: z.string() }).strict().optional(),
+    redo: z.object({ id: requestId, label: z.string() }).strict().optional(),
+  })
+  .strict();
 export type WorkingState = z.infer<typeof workingStateSchema>;
 const pathBytesSchema = z
   .string()
@@ -648,37 +669,43 @@ export const discoveredRepositorySchema = z
   })
   .strict();
 export type DiscoveredRepository = z.infer<typeof discoveredRepositorySchema>;
-export const workingDiffSchema = z.object({
-  path: z.string(),
-  pathBytes: pathBytesSchema,
-  side: diffSideSchema,
-  token: z.string().regex(/^[0-9a-f]{64}$/),
-  oldExists: z.boolean(),
-  newExists: z.boolean(),
-  oldMode: z.string(),
-  newMode: z.string(),
-  binary: z.boolean(),
-  partialReason: z.string().optional(),
-  hunks: z.array(
-    z.object({
-      oldStart: z.number(),
-      oldLines: z.number(),
-      newStart: z.number(),
-      newLines: z.number(),
-      header: z.string(),
-      lines: z.array(
-        z.object({
-          id: z.number().int(),
-          kind: z.enum(['context', 'add', 'del']),
-          text: z.string(),
-          oldNo: z.number().optional(),
-          newNo: z.number().optional(),
-          noNewline: z.boolean().optional(),
-        }),
-      ),
-    }),
-  ),
-});
+export const workingDiffSchema = z
+  .object({
+    path: z.string(),
+    pathBytes: pathBytesSchema,
+    side: diffSideSchema,
+    token: z.string().regex(/^[0-9a-f]{64}$/),
+    oldExists: z.boolean(),
+    newExists: z.boolean(),
+    oldMode: z.string(),
+    newMode: z.string(),
+    binary: z.boolean(),
+    partialReason: z.string().optional(),
+    hunks: z.array(
+      z
+        .object({
+          oldStart: z.number(),
+          oldLines: z.number(),
+          newStart: z.number(),
+          newLines: z.number(),
+          header: z.string(),
+          lines: z.array(
+            z
+              .object({
+                id: z.number().int(),
+                kind: z.enum(['context', 'add', 'del']),
+                text: z.string(),
+                oldNo: z.number().optional(),
+                newNo: z.number().optional(),
+                noNewline: z.boolean().optional(),
+              })
+              .strict(),
+          ),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 export type WorkingDiff = z.infer<typeof workingDiffSchema>;
 export const blameOptionsSchema = z
   .object({ commit: oidSchema, pathBytes: pathBytesSchema })
@@ -874,11 +901,13 @@ export const fileComparisonSchema = z
 export type CommitComparisonOptions = z.infer<typeof commitComparisonOptionsSchema>;
 export type FileVersion = z.infer<typeof fileVersionSchema>;
 export type FileComparison = z.infer<typeof fileComparisonSchema>;
-export const discardPreviewSchema = z.object({
-  token: z.string().regex(/^[0-9a-f]{64}$/),
-  paths: z.array(z.string()),
-  bytes: z.number().nonnegative(),
-});
+export const discardPreviewSchema = z
+  .object({
+    token: z.string().regex(/^[0-9a-f]{64}$/),
+    paths: z.array(z.string()),
+    bytes: z.number().nonnegative(),
+  })
+  .strict();
 export type DiscardPreview = z.infer<typeof discardPreviewSchema>;
 export const referenceOptionsSchema = z.discriminatedUnion('action', [
   z
@@ -937,12 +966,16 @@ export const referenceOptionsSchema = z.discriminatedUnion('action', [
     .strict(),
 ]);
 export type ReferenceOptions = z.infer<typeof referenceOptionsSchema>;
-export const remoteStateSchema = z.object({
-  token: z.string().regex(/^[0-9a-f]{64}$/),
-  remotes: z.array(
-    z.object({ name: z.string(), urls: z.array(z.string()), pushUrls: z.array(z.string()) }),
-  ),
-});
+export const remoteStateSchema = z
+  .object({
+    token: z.string().regex(/^[0-9a-f]{64}$/),
+    remotes: z.array(
+      z
+        .object({ name: z.string(), urls: z.array(z.string()), pushUrls: z.array(z.string()) })
+        .strict(),
+    ),
+  })
+  .strict();
 export type RemoteState = z.infer<typeof remoteStateSchema>;
 export const remoteNameSchema = z
   .string()
@@ -1050,18 +1083,22 @@ export const deleteRemotePlanSchema = deleteRemoteSelectionSchema
   .strict();
 export type DeleteRemotePlan = z.infer<typeof deleteRemotePlanSchema>;
 
-export const stashStateSchema = z.object({
-  token: remoteTokenSchema,
-  entries: z
-    .array(
-      z.object({
-        oid: oidSchema,
-        selector: z.string().regex(/^stash@\{[0-9]+\}$/),
-        subject: z.string(),
-      }),
-    )
-    .max(10000),
-});
+export const stashStateSchema = z
+  .object({
+    token: remoteTokenSchema,
+    entries: z
+      .array(
+        z
+          .object({
+            oid: oidSchema,
+            selector: z.string().regex(/^stash@\{[0-9]+\}$/),
+            subject: z.string(),
+          })
+          .strict(),
+      )
+      .max(10000),
+  })
+  .strict();
 export type StashState = z.infer<typeof stashStateSchema>;
 export const stashPushOptionsSchema = z
   .object({
@@ -3016,9 +3053,9 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('providerGitTarget'), target: providerRemoteTargetSchema }).strict(),
   z.object({ kind: z.literal('providerGitLab'), challenge: gitlabChallengeSchema }).strict(),
   z.object({ kind: z.literal('providerGitLabOpened') }).strict(),
-  z.object({ kind: z.literal('providerDevice'), challenge: deviceChallengeSchema }),
+  z.object({ kind: z.literal('providerDevice'), challenge: deviceChallengeSchema }).strict(),
   z.object({ kind: z.literal('providerDeviceOpened') }).strict(),
-  z.object({ kind: z.literal('providerAccounts'), state: providerAccountsSchema }),
+  z.object({ kind: z.literal('providerAccounts'), state: providerAccountsSchema }).strict(),
   z
     .object({ kind: z.literal('providerPollingPolicy'), policy: providerPollingPolicySchema })
     .strict(),
@@ -3039,60 +3076,78 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('providerRepositories'), page: providerRepositoryPageSchema })
     .strict(),
-  z.object({ kind: z.literal('deleteRemotePreview'), plan: deleteRemotePlanSchema }),
-  z.object({ kind: z.literal('authenticationAnswered'), accepted: z.boolean() }),
-  z.object({ kind: z.literal('editorAnswered'), accepted: z.boolean() }),
-  z.object({
-    kind: z.literal('stashAction'),
-    state: workingStateSchema,
-    stashes: stashStateSchema,
-    warning: z.string().optional(),
-  }),
-  z.object({ kind: z.literal('stashes'), state: stashStateSchema }),
-  z.object({ kind: z.literal('pushPreview'), plan: pushPlanSchema }),
-  z.object({ kind: z.literal('pushed'), state: remoteStateSchema, warning: z.string().optional() }),
-  z.object({ kind: z.literal('remotes'), state: remoteStateSchema }),
-  z.object({ kind: z.literal('discardPreview'), preview: discardPreviewSchema }),
-  z.object({ kind: z.literal('diff'), diff: workingDiffSchema }),
-  z.object({ kind: z.literal('commitFiles'), files: commitFilesSchema }),
-  z.object({ kind: z.literal('fileComparison'), comparison: fileComparisonSchema }),
-  z.object({ kind: z.literal('fileHistory'), page: fileHistoryPageSchema }),
-  z.object({ kind: z.literal('workingFile'), file: workingFileSchema }),
-  z.object({ kind: z.literal('blameComplete'), lines: z.number().int().min(0).max(50000) }),
-  z.object({ kind: z.literal('workingState'), state: workingStateSchema }),
-  z.object({ kind: z.literal('conflictPreview'), preview: conflictPreviewSchema }),
-  z.object({ kind: z.literal('mergePrediction'), prediction: mergePredictionSchema }),
-  z.object({
-    kind: z.literal('interactiveRebasePreview'),
-    preview: interactiveRebasePreviewSchema,
-  }),
-  z.object({ kind: z.literal('resetPreview'), preview: resetPreviewSchema }),
-  z.object({ kind: z.literal('appearance'), remoteAvatars: z.boolean() }),
-  z.object({
-    kind: z.literal('avatars'),
-    images: z.record(
-      z.string(),
-      z
-        .string()
-        .max(100000)
-        .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
-        .nullable(),
-    ),
-  }),
-  z.object({
-    kind: z.literal('page'),
-    cursor: z.string().uuid(),
-    offset: z.number().int().nonnegative(),
-    commits: z.array(commitSchema),
-    hasMore: z.boolean(),
-  }),
-  z.object({
-    kind: z.literal('search'),
-    cursor: z.string().uuid(),
-    commits: z.array(commitSchema),
-    truncated: z.boolean(),
-  }),
-  z.object({ kind: z.literal('snapshot'), snapshot: snapshotSchema }),
+  z.object({ kind: z.literal('deleteRemotePreview'), plan: deleteRemotePlanSchema }).strict(),
+  z.object({ kind: z.literal('authenticationAnswered'), accepted: z.boolean() }).strict(),
+  z.object({ kind: z.literal('editorAnswered'), accepted: z.boolean() }).strict(),
+  z
+    .object({
+      kind: z.literal('stashAction'),
+      state: workingStateSchema,
+      stashes: stashStateSchema,
+      warning: z.string().optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('stashes'), state: stashStateSchema }).strict(),
+  z.object({ kind: z.literal('pushPreview'), plan: pushPlanSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('pushed'),
+      state: remoteStateSchema,
+      warning: z.string().optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('remotes'), state: remoteStateSchema }).strict(),
+  z.object({ kind: z.literal('discardPreview'), preview: discardPreviewSchema }).strict(),
+  z.object({ kind: z.literal('diff'), diff: workingDiffSchema }).strict(),
+  z.object({ kind: z.literal('commitFiles'), files: commitFilesSchema }).strict(),
+  z.object({ kind: z.literal('fileComparison'), comparison: fileComparisonSchema }).strict(),
+  z.object({ kind: z.literal('fileHistory'), page: fileHistoryPageSchema }).strict(),
+  z.object({ kind: z.literal('workingFile'), file: workingFileSchema }).strict(),
+  z
+    .object({ kind: z.literal('blameComplete'), lines: z.number().int().min(0).max(50000) })
+    .strict(),
+  z.object({ kind: z.literal('workingState'), state: workingStateSchema }).strict(),
+  z.object({ kind: z.literal('conflictPreview'), preview: conflictPreviewSchema }).strict(),
+  z.object({ kind: z.literal('mergePrediction'), prediction: mergePredictionSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('interactiveRebasePreview'),
+      preview: interactiveRebasePreviewSchema,
+    })
+    .strict(),
+  z.object({ kind: z.literal('resetPreview'), preview: resetPreviewSchema }).strict(),
+  z.object({ kind: z.literal('appearance'), remoteAvatars: z.boolean() }).strict(),
+  z
+    .object({
+      kind: z.literal('avatars'),
+      images: z.record(
+        z.string(),
+        z
+          .string()
+          .max(100000)
+          .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
+          .nullable(),
+      ),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('page'),
+      cursor: z.string().uuid(),
+      offset: z.number().int().nonnegative(),
+      commits: z.array(commitSchema),
+      hasMore: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('search'),
+      cursor: z.string().uuid(),
+      commits: z.array(commitSchema),
+      truncated: z.boolean(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('snapshot'), snapshot: snapshotSchema }).strict(),
   z
     .object({
       kind: z.literal('discovery'),
@@ -3101,13 +3156,15 @@ export const resultSchema = z.discriminatedUnion('kind', [
       repositories: z.array(discoveredRepositorySchema).max(5000).optional(),
     })
     .strict(),
-  z.object({ kind: z.literal('cancelled') }),
-  z.object({
-    kind: z.literal('error'),
-    code: z.string(),
-    message: z.string(),
-    retryAt: providerRetryAtSchema.optional(),
-  }),
+  z.object({ kind: z.literal('cancelled') }).strict(),
+  z
+    .object({
+      kind: z.literal('error'),
+      code: z.string(),
+      message: z.string(),
+      retryAt: providerRetryAtSchema.optional(),
+    })
+    .strict(),
 ]);
 const compactRefThreshold = 10000;
 const compactRefsSchema = z.array(z.unknown()).transform((rows, ctx) => {
@@ -3136,10 +3193,12 @@ const compactRefsSchema = z.array(z.unknown()).transform((rows, ctx) => {
   }
   return refs;
 });
-const compactSnapshotResult = z.object({
-  kind: z.literal('compactSnapshot'),
-  snapshot: snapshotSchema.extend({ refs: compactRefsSchema }),
-});
+const compactSnapshotResult = z
+  .object({
+    kind: z.literal('compactSnapshot'),
+    snapshot: snapshotSchema.extend({ refs: compactRefsSchema }).strict(),
+  })
+  .strict();
 const tagPrefix = 'refs/tags/';
 function plainAnnotatedTag(ref: Ref) {
   return (
@@ -3225,10 +3284,13 @@ export const snapshotPartSchema = z.discriminatedUnion('snapshotPart', [
     })
     .strict(),
 ]);
-export const serviceResponseSchema = z.object({
-  id: requestId,
-  result: z.union([resultSchema, compactSnapshotResult]),
-});
+export const serviceResponseSchema = z
+  .object({
+    id: requestId,
+    transferId: requestId.optional(),
+    result: z.union([resultSchema, compactSnapshotResult]),
+  })
+  .strict();
 
 export function encodeSnapshotRefs(source: Ref[]) {
   if (source.length < compactRefThreshold) return;

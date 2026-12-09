@@ -105,7 +105,7 @@ import {
   type ProviderCreateMergeRequest,
 } from '@openkraken/ipc-contract';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -188,6 +188,7 @@ import {
   providerAccountsSchema,
   providerConnectSchema,
   type ProviderAccount,
+  type ProviderAccounts,
   type ProviderConnect,
   type DeviceStart,
   type GitLabStart,
@@ -214,10 +215,16 @@ function scope(account: Pick<ProviderAccount, 'provider' | 'origin' | 'providerU
 function idFor(account: Pick<ProviderAccount, 'provider' | 'origin' | 'providerUserId'>) {
   return createHash('sha256').update(scope(account)).digest('hex');
 }
+const MANIFEST_MAX_BYTES = 256 * 1024;
+const MANIFEST_TEMP_PATTERN =
+  /^provider-accounts\.json\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+const ACCOUNT_ID_PATTERN = /^[0-9a-f]{64}$/;
+
 /** Provider network and credentials remain in main; public results contain account metadata only. */
 export class ProviderService {
   private queue: Promise<void> = Promise.resolve();
   private manifest: string;
+  private recoveredCorruptMetadata = false;
   private device: GitHubDeviceFlow;
   private gitlabFlow: GitLabFlow;
   private bitbucketFlow: BitbucketFlow;
@@ -307,61 +314,202 @@ export class ProviderService {
   async idle() {
     await this.queue;
   }
-  private async load(): Promise<ProviderAccount[]> {
+  private async cleanupTempFiles(): Promise<void> {
+    try {
+      const dirInfo = await lstat(this.directory);
+      if (dirInfo.isDirectory()) {
+        const names = await readdir(this.directory);
+        for (const name of names) {
+          if (!MANIFEST_TEMP_PATTERN.test(name)) continue;
+          const filePath = join(this.directory, name);
+          try {
+            const info = await lstat(filePath);
+            if (
+              !info.isSymbolicLink() &&
+              info.isFile() &&
+              info.nlink === 1 &&
+              info.size <= MANIFEST_MAX_BYTES &&
+              (process.platform === 'win32' || (info.mode & 0o077) === 0)
+            )
+              await rm(filePath, { force: true });
+          } catch {
+            /* Ignore transient races or unreadable files. */
+          }
+        }
+      }
+    } catch {
+      /* Profile directory may not exist yet. */
+    }
+    await this.vault.cleanupTempFiles();
+  }
+  private async backupCorruptManifest(): Promise<boolean> {
+    try {
+      const info = await lstat(this.manifest);
+      if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1) return false;
+      const backup = join(
+        this.directory,
+        `provider-accounts.corrupt-${Date.now()}-${randomUUID()}.json`,
+      );
+      await rename(this.manifest, backup);
+      if (process.platform !== 'win32') await chmod(backup, 0o600).catch(() => {});
+      this.recoveredCorruptMetadata = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  private async loadWithRecovery(recoverCorrupt: boolean): Promise<{
+    accounts: ProviderAccount[];
+    corruptRecovered: boolean;
+    unreadable: boolean;
+  }> {
     let file;
     try {
       file = await open(this.manifest, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return { accounts: [], corruptRecovered: this.recoveredCorruptMetadata, unreadable: false };
+      if (recoverCorrupt) return { accounts: [], corruptRecovered: false, unreadable: true };
       throw new ProviderError('PROVIDER_SETTINGS', 'Provider account settings could not be read.');
     }
     try {
       const metadata = await file.stat();
-      if (!metadata.isFile() || metadata.size > 256 * 1024) throw new Error('size');
-      const buffer = Buffer.alloc(256 * 1024 + 1);
+      if (!metadata.isFile() || metadata.size > MANIFEST_MAX_BYTES) throw new Error('size');
+      const buffer = Buffer.alloc(MANIFEST_MAX_BYTES + 1);
       let bytes = 0;
       while (bytes < buffer.length) {
         const read = await file.read(buffer, bytes, buffer.length - bytes, null);
         if (!read.bytesRead) break;
         bytes += read.bytesRead;
       }
-      if (bytes > 256 * 1024) throw new Error('size');
+      if (bytes > MANIFEST_MAX_BYTES) throw new Error('size');
       const accounts = providerAccountsSchema.parse({
         keychainAvailable: false,
         accounts: JSON.parse(buffer.subarray(0, bytes).toString()),
       }).accounts;
       if (
         new Set(accounts.map((account) => account.id)).size !== accounts.length ||
-        accounts.some((account) => idFor(account) !== account.id)
+        accounts.some((account) => idFor(account) !== account.id) ||
+        accounts.some((account) => account.credentialStatus !== undefined)
       )
         throw new Error('identity');
-      return accounts;
+      return { accounts, corruptRecovered: false, unreadable: false };
     } catch {
-      throw new ProviderError(
-        'PROVIDER_SETTINGS',
-        'Provider account settings are damaged. Restore them before reconnecting.',
-      );
+      if (!recoverCorrupt)
+        throw new ProviderError(
+          'PROVIDER_SETTINGS',
+          'Provider account settings are damaged. Restore them before reconnecting.',
+        );
     } finally {
       await file.close();
     }
+    if (recoverCorrupt) {
+      const backedUp = await this.backupCorruptManifest();
+      return backedUp
+        ? { accounts: [], corruptRecovered: true, unreadable: false }
+        : { accounts: [], corruptRecovered: false, unreadable: true };
+    }
+    return { accounts: [], corruptRecovered: false, unreadable: true };
+  }
+  private async load(): Promise<ProviderAccount[]> {
+    return (await this.loadWithRecovery(false)).accounts;
   }
   private async save(accounts: ProviderAccount[]) {
+    const clean = accounts.map(({ credentialStatus: _credentialStatus, ...account }) => account);
+    const raw = JSON.stringify(clean);
+    if (Buffer.byteLength(raw, 'utf8') > MANIFEST_MAX_BYTES)
+      throw new ProviderError('PROVIDER_SETTINGS', 'Provider account settings exceed the limit.');
     const temporary = `${this.manifest}.${randomUUID()}.tmp`;
     try {
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      await writeFile(temporary, JSON.stringify(accounts), { flag: 'wx', mode: 0o600 });
+      const handle = await open(temporary, 'wx', 0o600);
+      try {
+        await handle.writeFile(raw);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       await rename(temporary, this.manifest);
+      this.recoveredCorruptMetadata = false;
     } catch {
       throw new ProviderError('PROVIDER_SETTINGS', 'Provider account settings could not be saved.');
     } finally {
       await rm(temporary, { force: true }).catch(() => {});
     }
   }
-  accounts() {
-    return this.run(async () => ({
-      keychainAvailable: await this.vault.available(),
-      accounts: await this.load(),
-    }));
+  private async pruneOrphanedSecrets(accounts: ProviderAccount[]): Promise<number> {
+    const known = new Set(accounts.map((account) => account.id));
+    const stored = await this.vault.listHashes();
+    let removed = 0;
+    for (const hash of stored) {
+      if (known.has(hash)) continue;
+      await this.vault.removeByHash(hash);
+      removed++;
+    }
+    return removed;
+  }
+  private async buildAccountsState(
+    accounts: ProviderAccount[],
+    options: { corruptRecovered?: boolean; unreadable?: boolean } = {},
+  ): Promise<ProviderAccounts> {
+    const keychainAvailable = await this.vault.available();
+    const annotated: ProviderAccount[] = [];
+    let hasMissing = false;
+    let hasCorrupt = false;
+    for (const account of accounts) {
+      const { credentialStatus: _ignored, ...base } = account;
+      const status = await this.vault.inspect(scope(base));
+      if (status === 'missing') {
+        hasMissing = true;
+        annotated.push({ ...base, credentialStatus: 'missing' });
+      } else if (status === 'corrupt') {
+        hasCorrupt = true;
+        annotated.push({ ...base, credentialStatus: 'corrupt' });
+      } else {
+        annotated.push(base);
+      }
+    }
+    const known = new Set(accounts.map((account) => account.id));
+    const storedHashes = await this.vault.listHashes();
+    const orphanedSecrets = storedHashes.filter((hash) => !known.has(hash)).length;
+    const warning: ProviderAccounts['warning'] = options.unreadable
+      ? 'unreadable-metadata'
+      : options.corruptRecovered
+        ? 'corrupt-metadata'
+        : hasCorrupt
+          ? 'corrupt-credentials'
+          : hasMissing
+            ? 'missing-credentials'
+            : orphanedSecrets > 0
+              ? 'orphaned-credentials'
+              : undefined;
+    return providerAccountsSchema.parse({
+      keychainAvailable,
+      accounts: annotated,
+      ...(warning ? { warning } : {}),
+      ...(orphanedSecrets > 0 ? { orphanedSecrets } : {}),
+    });
+  }
+  accounts(): Promise<ProviderAccounts> {
+    return this.run(async () => {
+      await this.cleanupTempFiles();
+      const loaded = await this.loadWithRecovery(true);
+      return this.buildAccountsState(loaded.accounts, {
+        corruptRecovered: loaded.corruptRecovered,
+        unreadable: loaded.unreadable,
+      });
+    });
+  }
+  pruneOrphans(): Promise<ProviderAccounts> {
+    return this.run(async () => {
+      await this.cleanupTempFiles();
+      const loaded = await this.loadWithRecovery(true);
+      if (!loaded.unreadable) await this.pruneOrphanedSecrets(loaded.accounts);
+      return this.buildAccountsState(loaded.accounts, {
+        corruptRecovered: loaded.corruptRecovered,
+        unreadable: loaded.unreadable,
+      });
+    });
   }
   connect(input: ProviderConnect, signal?: AbortSignal) {
     return this.connectCredential(input, signal);
@@ -415,7 +563,14 @@ export class ProviderService {
       if (!(await this.vault.available()))
         throw new ProviderCredentialError('KEYCHAIN_UNAVAILABLE');
       signal?.throwIfAborted();
-      const accounts = await this.load();
+      await this.cleanupTempFiles();
+      const loaded = await this.loadWithRecovery(true);
+      if (loaded.unreadable)
+        throw new ProviderError(
+          'PROVIDER_SETTINGS',
+          'Provider account settings could not be read.',
+        );
+      const accounts = loaded.accounts;
       const driver = this.accountDriver(options.provider);
       driver.clearReadCache();
       const identity = await driver.identity(options.origin, options.token, signal);
@@ -442,19 +597,20 @@ export class ProviderService {
       if (existing < 0 && accounts.length >= 50)
         throw new ProviderError('PROVIDER_LIMIT', 'Remove an account before connecting another.');
       signal?.throwIfAborted();
-      await this.vault.write(
-        scope(account),
-        credential ? JSON.stringify(credential) : options.token,
-      );
+      const accountScope = scope(account);
+      if ((await this.vault.inspect(accountScope)) === 'corrupt')
+        await this.vault.quarantineCorrupt(accountScope);
+      await this.vault.write(accountScope, credential ? JSON.stringify(credential) : options.token);
       if (existing < 0) accounts.push(account);
       else accounts[existing] = account;
       try {
         await this.save(accounts);
       } catch (error) {
-        if (existing < 0) await this.vault.remove(scope(account)).catch(() => {});
+        if (existing < 0) await this.vault.remove(accountScope).catch(() => {});
         throw error;
       }
-      return { keychainAvailable: true, accounts };
+      await this.pruneOrphanedSecrets(accounts).catch(() => {});
+      return this.buildAccountsState(accounts);
     });
   }
   verify(id: string, signal?: AbortSignal) {
@@ -1804,20 +1960,38 @@ export class ProviderService {
     }
     return { credential, token: credential?.accessToken ?? saved };
   }
-  disconnect(id: string) {
+  disconnect(id: string): Promise<ProviderAccounts> {
     return this.run(async () => {
-      const accounts = await this.load();
+      await this.cleanupTempFiles();
+      const loaded = await this.loadWithRecovery(true);
+      if (loaded.unreadable)
+        throw new ProviderError(
+          'PROVIDER_SETTINGS',
+          'Provider account settings could not be read.',
+        );
+      const accounts = loaded.accounts;
       const account = accounts.find((item) => item.id === id);
-      if (!account)
+      if (!account) {
+        if (ACCOUNT_ID_PATTERN.test(id) && (await this.vault.listHashes()).includes(id)) {
+          await this.vault.removeByHash(id);
+          return this.buildAccountsState(accounts, {
+            corruptRecovered: loaded.corruptRecovered,
+          });
+        }
         throw new ProviderError(
           'PROVIDER_ACCOUNT',
           'This provider account is no longer connected.',
         );
+      }
       this.accountDriver(account.provider).clearReadCache();
-      await this.vault.remove(scope(account));
+      const accountScope = scope(account);
+      if ((await this.vault.inspect(accountScope)) === 'corrupt')
+        await this.vault.quarantineCorrupt(accountScope);
+      else await this.vault.remove(accountScope);
       const remaining = accounts.filter((item) => item.id !== id);
       await this.save(remaining);
-      return { keychainAvailable: await this.vault.available(), accounts: remaining };
+      await this.pruneOrphanedSecrets(remaining).catch(() => {});
+      return this.buildAccountsState(remaining);
     });
   }
 }

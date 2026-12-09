@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
+import { detectUnsupportedFutureVersion } from './profile-version.js';
 import {
   maxRepositoryTabs,
   type RepositoryTab,
@@ -46,7 +47,7 @@ export class RepositoryTabStore {
   }
   private async readSource() {
     try {
-      const info = await stat(this.file);
+      const info = await lstat(this.file);
       if (!info.isFile() || info.size > maxBytes) throw new Error('Unsupported tab file.');
       return await readFile(this.file, 'utf8');
     } catch (error) {
@@ -59,7 +60,12 @@ export class RepositoryTabStore {
       this.source = await this.readSource();
       if (this.source === null) return;
       try {
-        const disk = diskSchema.parse(JSON.parse(this.source));
+        const parsed: unknown = JSON.parse(this.source);
+        if (detectUnsupportedFutureVersion(parsed, 1) !== null) {
+          this.warning = 'unsupported-version';
+          return;
+        }
+        const disk = diskSchema.parse(parsed);
         this.paths = [...new Set(disk.tabs)];
         this.active =
           disk.active !== null && disk.active < this.paths.length
@@ -178,6 +184,8 @@ export class RepositoryTabStore {
       this.active = active;
     };
     try {
+      if (this.warning === 'unsupported-version')
+        throw new Error('Saved tabs were written by a newer version of OpenKraken.');
       if (this.warning === 'unreadable') throw new Error('Saved tabs could not be read.');
       if ((await this.readSource()) !== this.source) throw new Error('Saved tabs changed on disk.');
       const raw = JSON.stringify(diskSchema.parse({ version: 1, tabs: paths, active }), null, 2);
@@ -204,7 +212,8 @@ export class RepositoryTabStore {
         await rm(temporary, { force: true });
       }
     } catch {
-      if (this.warning !== 'unreadable') this.warning = 'unsaved';
+      if (this.warning !== 'unreadable' && this.warning !== 'unsupported-version')
+        this.warning = 'unsaved';
     }
     commit();
     return this.snapshot();

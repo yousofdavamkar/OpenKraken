@@ -97,9 +97,11 @@ function PreferencesDialog({
       </label>
       {state.warning && (
         <p role="alert">
-          {state.warning === 'corrupt'
-            ? 'Saved settings are damaged. Apply will preserve a backup before repairing them.'
-            : 'Saved settings cannot be read. Check the settings file and restart before saving.'}
+          {state.warning === 'unsupported-version'
+            ? 'Saved settings were written by a newer version of OpenKraken and are preserved read-only. Upgrade OpenKraken before saving changes.'
+            : state.warning === 'corrupt'
+              ? 'Saved settings are damaged. Apply will preserve a backup before repairing them.'
+              : 'Saved settings cannot be read. Check the settings file and restart before saving.'}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -110,7 +112,9 @@ function PreferencesDialog({
         </button>
         <button
           type="button"
-          disabled={saving || state.warning === 'unreadable'}
+          disabled={
+            saving || state.warning === 'unreadable' || state.warning === 'unsupported-version'
+          }
           onClick={() => void save()}
         >
           Apply

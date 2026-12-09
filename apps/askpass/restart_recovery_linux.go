@@ -187,9 +187,18 @@ func reopenPredecessor(target, profile, nextHash string, nextSize int64, previou
 	if !ok {
 		return 125
 	}
-	current, ok := restartVerifiedFile(replacement, nextHash, nextSize, 1, beforeRename)
-	if !ok {
-		return 125
+	var current os.FileInfo
+	targetMissing := false
+	if !beforeRename {
+		if _, statErr := os.Lstat(target); os.IsNotExist(statErr) {
+			targetMissing = true
+		}
+	}
+	if !targetMissing {
+		current, ok = restartVerifiedFile(replacement, nextHash, nextSize, 1, beforeRename)
+		if !ok {
+			return 125
+		}
 	}
 	backup := filepath.Join(folder, "previous.AppImage")
 	previous, ok := restartVerifiedFile(backup, previousHash, previousSize, backupLinks, false)
@@ -199,7 +208,10 @@ func reopenPredecessor(target, profile, nextHash string, nextSize int64, previou
 	if inspectRestartGroup() != restartGroupEmpty {
 		return 125
 	}
-	verified := map[string]os.FileInfo{replacement: current, backup: previous, journal: journalBefore, folder: folderBefore, filepath.Dir(target): parentBefore}
+	verified := map[string]os.FileInfo{backup: previous, journal: journalBefore, folder: folderBefore, filepath.Dir(target): parentBefore}
+	if !targetMissing {
+		verified[replacement] = current
+	}
 	if beforeRename {
 		verified[target] = previous
 	}
@@ -214,6 +226,11 @@ func reopenPredecessor(target, profile, nextHash string, nextSize int64, previou
 			same = os.SameFile(before, after) && before.Mode() == after.Mode() && left.Uid == right.Uid
 		}
 		if !same {
+			return 125
+		}
+	}
+	if targetMissing {
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
 			return 125
 		}
 	}

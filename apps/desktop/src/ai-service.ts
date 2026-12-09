@@ -378,11 +378,17 @@ const REDACTION_PATTERNS: Array<{ pattern: RegExp; replace: string }> = [
     replace: '[REDACTED PRIVATE KEY]',
   },
   {
-    pattern: /\b(https?|ssh|git|ftp):\/\/([^/\s:@'"]+):([^/\s@'"]+)@/gi,
+    // Match any HTTP(S) userinfo (including username-only tokens, apostrophes, and unescaped @ in passwords).
+    pattern: /\b(https?):\/\/[^/\s<>?#"]*@/gi,
     replace: '$1://[REDACTED]@',
   },
   {
-    pattern: /\b(Authorization:\s*Bearer\s+)[^\s'"]+/gi,
+    // Match password-bearing ssh/git/ftp userinfo while preserving non-secret usernames like ssh://git@host.
+    pattern: /\b(ssh|git|ftp):\/\/[^/:@\s<>?#"]*:[^/\s<>?#"]*@/gi,
+    replace: '$1://[REDACTED]@',
+  },
+  {
+    pattern: /\b(Authorization:\s*(?:Bearer|Basic|Token)\s+)[^\s'"]+/gi,
     replace: '$1[REDACTED]',
   },
   {
@@ -407,6 +413,9 @@ const REDACTION_PATTERNS: Array<{ pattern: RegExp; replace: string }> = [
   },
 ];
 
+const URL_QUERY_SECRET_PATTERN =
+  /([?&#](?:access_token|refresh_token|id_token|private_token|token|api_key|apikey|client_secret|secret|password|passwd|auth|signature|sig|x-amz-signature|x-amz-security-token|x-amz-credential)=)[^&#\s"<>]+/gi;
+
 export function redactAndBoundPayload(
   rawText: string,
   maxBytes: number = MAX_AI_CONTEXT_BYTES,
@@ -420,6 +429,12 @@ export function redactAndBoundPayload(
       return replace;
     });
   }
+  cleaned = cleaned.replace(/\bhttps?:\/\/[^\s<>"]+/gi, (url) =>
+    url.replace(URL_QUERY_SECRET_PATTERN, (_match, prefix: string) => {
+      redactedCount++;
+      return `${prefix}[REDACTED]`;
+    }),
+  );
   const bounded = truncateUtf8(cleaned, maxBytes);
   return {
     payloadText: bounded.text,
@@ -743,10 +758,12 @@ export class AiService {
       );
     }
 
-    if (current.warning === 'unreadable') {
+    if (current.warning === 'unreadable' || current.warning === 'unsupported-version') {
       throw new AiServiceError(
         'AI_SETTINGS_SAVE',
-        'Saved settings cannot be read. Check the settings file and restart before saving.',
+        current.warning === 'unsupported-version'
+          ? 'Settings were created by a newer version of OpenKraken. Upgrade OpenKraken before saving changes.'
+          : 'Saved settings cannot be read. Check the settings file and restart before saving.',
       );
     }
 
@@ -901,6 +918,10 @@ export class AiService {
 
   discardPreview(consentToken: string): void {
     this.pendingConsents.delete(consentToken);
+  }
+
+  discardAllPreviews(): void {
+    this.pendingConsents.clear();
   }
 
   async execute(consentToken: string, signal?: AbortSignal): Promise<AiOutput> {

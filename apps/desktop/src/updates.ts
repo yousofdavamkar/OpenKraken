@@ -15,6 +15,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import { gt, valid } from 'semver';
 import { z } from 'zod';
 import type { UpdateState } from '@openkraken/ipc-contract';
+import { detectUnsupportedFutureVersion } from './profile-version.js';
 import {
   stageAppImageUpdate,
   recoverAppImageUpdate,
@@ -149,6 +150,7 @@ export class Updates {
   private watermark: z.infer<typeof watermarkSchema> | null = null;
   private directoryIdentity = '';
   private failedStorage = false;
+  private unsupportedStorage = false;
   private release: UpdateRelease | null = null;
   private recoverableArtifact = false;
   private controller: AbortController | null = null;
@@ -160,6 +162,7 @@ export class Updates {
   private automatic: z.infer<typeof automaticSchema> | null = null;
   private automaticSource: string | null = null;
   private automaticFailure = false;
+  private automaticUnsupported = false;
   private preferences: Promise<unknown> = Promise.resolve();
   private automaticTimer: ReturnType<typeof setTimeout> | null = null;
   private schedulingReady = false;
@@ -178,8 +181,10 @@ export class Updates {
     if (!valid(runtime.version)) throw new Error('Invalid installed app version');
     this.state = this.empty(this.config ? 'idle' : 'disabled');
     this.ready = this.config
-      ? this.load().catch(() => {
+      ? this.load().catch((error: unknown) => {
           this.failedStorage = true;
+          if (error instanceof UpdateFailure && error.code === 'unsupported-version')
+            this.unsupportedStorage = true;
         })
       : Promise.resolve();
   }
@@ -203,7 +208,11 @@ export class Updates {
       revision: this.automatic?.revision ?? null,
       nextCheckAt:
         !this.automaticFailure && this.automatic?.enabled ? this.automatic.nextCheckAt : null,
-      warning: this.automaticFailure ? 'storage' : null,
+      warning: this.automaticUnsupported
+        ? 'unsupported-version'
+        : this.automaticFailure
+          ? 'storage'
+          : null,
       host: this.config ? new URL(this.config.feed).host : null,
     };
   }
@@ -280,9 +289,10 @@ export class Updates {
     const pending = await this.readSource(temporary);
     const notice = await this.readSource(published);
     if (notice !== null) {
-      z.strictObject({ schemaVersion: z.literal(1), outcome: z.literal('restored') }).parse(
-        JSON.parse(notice),
-      );
+      const parsed: unknown = JSON.parse(notice);
+      if (detectUnsupportedFutureVersion(parsed, 1, 'schemaVersion') !== null)
+        throw new UpdateFailure('unsupported-version');
+      z.strictObject({ schemaVersion: z.literal(1), outcome: z.literal('restored') }).parse(parsed);
     }
     // The helper writes these exact bytes only after restoring the installed image.
     if (notice === null && pending === '{"schemaVersion":1,"outcome":"restored"}')
@@ -294,7 +304,14 @@ export class Updates {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await this.checkDirectory(true);
     this.source = await this.readSource();
-    this.watermark = this.source === null ? null : watermarkSchema.parse(JSON.parse(this.source));
+    if (this.source !== null) {
+      const parsed: unknown = JSON.parse(this.source);
+      if (detectUnsupportedFutureVersion(parsed, 1, 'schemaVersion') !== null)
+        throw new UpdateFailure('unsupported-version');
+      this.watermark = watermarkSchema.parse(parsed);
+    } else {
+      this.watermark = null;
+    }
     if (
       this.watermark &&
       this.watermark.configuration !== this.binding() &&
@@ -309,12 +326,18 @@ export class Updates {
     this.recoveryNotice = await this.loadRecoveryNotice();
     try {
       this.automaticSource = await this.readSource('automatic-checks.json');
-      const saved =
-        this.automaticSource === null
-          ? null
-          : automaticSchema.parse(JSON.parse(this.automaticSource));
+      let saved: z.infer<typeof automaticSchema> | null = null;
+      if (this.automaticSource !== null) {
+        const parsed: unknown = JSON.parse(this.automaticSource);
+        if (detectUnsupportedFutureVersion(parsed, 1, 'schemaVersion') !== null) {
+          this.automaticUnsupported = true;
+          this.automaticFailure = true;
+          return;
+        }
+        saved = automaticSchema.parse(parsed);
+      }
       const migrate = saved !== null && saved.configuration !== this.binding();
-      if (migrate && !this.matchesPredecessor(saved.configuration))
+      if (migrate && saved !== null && !this.matchesPredecessor(saved.configuration))
         throw new Error('Configuration changed');
       await this.removeOwned('automatic-checks.tmp', 4096);
       if (migrate) {
@@ -460,7 +483,8 @@ export class Updates {
     });
   }
   private async checkStorage() {
-    if (this.failedStorage) throw new UpdateFailure('storage');
+    if (this.failedStorage)
+      throw new UpdateFailure(this.unsupportedStorage ? 'unsupported-version' : 'storage');
     try {
       await this.checkDirectory();
       if ((await this.readSource()) !== this.source) throw new UpdateFailure('storage');
@@ -512,7 +536,11 @@ export class Updates {
   }
   async read(): Promise<UpdateState> {
     await this.ready;
-    if (this.failedStorage && !this.work) return { ...this.empty('error'), error: 'storage' };
+    if (this.failedStorage && !this.work)
+      return {
+        ...this.empty('error'),
+        error: this.unsupportedStorage ? 'unsupported-version' : 'storage',
+      };
     return structuredClone({
       ...this.state,
       recovery: this.recoveryNotice ? 'restored' : null,

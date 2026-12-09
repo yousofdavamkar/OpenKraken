@@ -117,7 +117,7 @@ export const aiStateSchema = aiSettingsSchema
   .extend({
     hasKey: z.boolean(),
     keychainAvailable: z.boolean(),
-    warning: z.enum(['corrupt', 'unreadable']).nullable(),
+    warning: z.enum(['corrupt', 'unreadable', 'unsupported-version']).nullable(),
   })
   .strict();
 export type AiState = z.infer<typeof aiStateSchema>;

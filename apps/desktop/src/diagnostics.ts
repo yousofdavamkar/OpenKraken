@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { detectUnsupportedFutureVersion } from './profile-version.js';
 import {
   diagnosticActions,
   diagnosticCodes,
@@ -26,6 +27,7 @@ type Job =
       reject: (error: Error) => void;
     };
 class Changed extends Error {}
+class UnsupportedVersion extends Error {}
 
 /** Local, bounded, content-free diagnostics. Storage failure never rejects an application operation. */
 export class Diagnostics {
@@ -55,7 +57,12 @@ export class Diagnostics {
     return join(this.directory, 'diagnostics-next.tmp');
   }
   private fail(error: unknown) {
-    this.warning ??= error instanceof Changed ? 'changed' : 'unavailable';
+    this.warning ??=
+      error instanceof UnsupportedVersion
+        ? 'unsupported-version'
+        : error instanceof Changed
+          ? 'changed'
+          : 'unavailable';
   }
   private async readSource(index: number) {
     try {
@@ -88,7 +95,12 @@ export class Diagnostics {
       const identities = new Set<string>();
       for (let index = 0; index < 3; index++) {
         const raw = await this.readSource(index);
-        const entries = raw === null ? [] : segmentSchema.parse(JSON.parse(raw)).entries;
+        let entries: DiagnosticEntry[] = [];
+        if (raw !== null) {
+          const parsed: unknown = JSON.parse(raw);
+          if (detectUnsupportedFutureVersion(parsed, 1) !== null) throw new UnsupportedVersion();
+          entries = segmentSchema.parse(parsed).entries;
+        }
         for (const entry of entries) {
           if (identities.has(entry.id)) throw new Error('Duplicate diagnostic entry');
           identities.add(entry.id);
