@@ -244,6 +244,8 @@ test.each([
 });
 
 test('layout requests send the fields used by graph allocation and search', async () => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
   const client = new GraphClient();
   const author = { name: 'Jess', email: 'jess@example.test' };
   const document = {
@@ -273,10 +275,26 @@ test('layout requests send the fields used by graph allocation and search', asyn
       method: 'reset',
       generation: 'g',
       offset: 0,
-      commits: [document],
+      deferSearch: true,
+      commits: [{ oid: 'stash', parents: ['head', 'index'], isStash: true }],
+    });
+    await vi.advanceTimersByTimeAsync(180);
+    expect(worker.postMessage).toHaveBeenLastCalledWith({
+      id: 0,
+      method: 'indexDocuments',
+      generation: 'g',
+      documents: [
+        {
+          oid: 'stash',
+          summary: 'saved changes',
+          body: 'unfinished work',
+          author,
+        },
+      ],
     });
   } finally {
     client.close();
+    vi.useRealTimers();
     await settled;
   }
 });

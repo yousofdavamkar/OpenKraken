@@ -118,9 +118,14 @@ export class GraphClient {
   }
   private scheduleDeferredSearch(generation: string, commits: GraphDocument[], replace: boolean) {
     if (replace) this.deferredSearch.length = 0;
-    this.deferredSearch.push({ generation, commits });
-    if (this.searchTimer !== undefined) clearTimeout(this.searchTimer);
-    this.searchTimer = setTimeout(() => this.flushDeferredSearch(), 180);
+    if (commits.length) this.deferredSearch.push({ generation, commits });
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = undefined;
+    }
+    if (this.deferredSearch.length) {
+      this.searchTimer = setTimeout(() => this.flushDeferredSearch(), 180);
+    }
   }
   request(input: Input): Promise<GraphResponse> {
     if (this.failure) return Promise.reject(this.failure);

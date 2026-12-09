@@ -807,7 +807,7 @@ export class RepositoryService {
   async open(
     input: string,
     signal?: AbortSignal,
-    options?: { preloadSnapshot?: boolean },
+    options?: { preloadSnapshot?: boolean; skipConfigList?: boolean },
   ): Promise<Repository> {
     if (this.pendingOpenPreload) void this.discardOpenPreload();
     const cwd = await realpath(input);
@@ -828,7 +828,12 @@ export class RepositoryService {
       [0, 1],
     );
     const headRefPromise = this.text(cwd, ['symbolic-ref', '-q', 'HEAD'], signal, [0, 1]);
-    const configListPromise = this.text(cwd, ['config', '--null', '--list'], signal, [0, 1]);
+    const configListPromise = options?.skipConfigList
+      ? undefined
+      : this.text(cwd, ['config', '--null', '--list'], signal, [0, 1]);
+    const sparsePromise = options?.skipConfigList
+      ? this.text(cwd, ['config', '--bool', '--get', 'core.sparseCheckout'], signal, [0, 1])
+      : undefined;
     const stateMarkers: [string, Repository['state']][] = [
       ['rebase-merge/interactive', 'rebasing-interactive'],
       ['rebase-merge', 'rebasing'],
@@ -989,11 +994,13 @@ export class RepositoryService {
     let details: Awaited<typeof revDetailsPromise>;
     let headRef: string;
     let configList: string;
+    let directSparse: string | undefined;
     try {
-      [details, headRef, configList] = await Promise.all([
+      [details, headRef, configList, directSparse] = await Promise.all([
         revDetailsPromise,
         headRefPromise,
-        configListPromise,
+        configListPromise ?? Promise.resolve(''),
+        sparsePromise ?? Promise.resolve(undefined),
       ]);
     } catch (error) {
       if (startedPreload) {
@@ -1018,20 +1025,23 @@ export class RepositoryService {
       headOid,
       present,
     } = details;
-    const parsedSparse = parseSparseCheckoutFromConfig(configList);
+    const parsedSparse =
+      directSparse !== undefined ? undefined : parseSparseCheckoutFromConfig(configList);
     let sparse: string;
     try {
       sparse =
-        parsedSparse !== undefined
-          ? parsedSparse
-            ? 'true'
-            : 'false'
-          : await this.text(
-              cwd,
-              ['config', '--bool', '--get', 'core.sparseCheckout'],
-              signal,
-              [0, 1],
-            );
+        directSparse !== undefined
+          ? directSparse
+          : parsedSparse !== undefined
+            ? parsedSparse
+              ? 'true'
+              : 'false'
+            : await this.text(
+                cwd,
+                ['config', '--bool', '--get', 'core.sparseCheckout'],
+                signal,
+                [0, 1],
+              );
     } catch (error) {
       if (startedPreload) {
         clearTimeout(startedPreload.timer);
@@ -1221,7 +1231,9 @@ export class RepositoryService {
           else readSignal.addEventListener('abort', onReadAbort, { once: true });
         }
         const probeStop = preload ? preload.probeStop : new AbortController();
-        const repository = refresh ? await this.open(known.path, signal) : known;
+        const repository = refresh
+          ? await this.open(known.path, signal, { skipConfigList: true })
+          : known;
         const recentHint =
           !refresh &&
           this.recentConfig?.repoId === repository.id &&

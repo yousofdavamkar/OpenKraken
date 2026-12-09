@@ -262,6 +262,7 @@ export async function smartHttpsLfsRemote(
     });
     const out: Buffer[] = [];
     cgi.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    cgi.stdin.on('error', () => {});
     cgi.stdin.end(body);
     await new Promise<void>((resolve, reject) => {
       cgi.once('error', reject);
