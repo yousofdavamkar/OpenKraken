@@ -6,6 +6,7 @@ import { RepositoryLinkControl } from './repository-link.js';
 import { themeReady } from './theme.js';
 import { CommandButton, CommandControls, CommandProvider } from './commands.js';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { MAX_TERMINAL_SESSIONS } from '@openkraken/ipc-contract';
 import type { TerminalHandle, TerminalSession } from './terminal.js';
 const TerminalPanel = lazy(() => import('./terminal.js'));
 import { createRoot } from 'react-dom/client';
@@ -17,6 +18,7 @@ import { initializeUserPreferences } from './user-preferences.js';
 import { CrashReporting } from './crash-reporting.js';
 import { reportRendererFailure } from './report-failure.js';
 import { RepositorySync } from './repository-sync.js';
+import { ConflictPredictionBadge } from './conflict-prediction.js';
 import { WorkingTreePanel } from './working-tree.js';
 import { History } from './history.js';
 import { NewReferences } from './references.js';
@@ -31,6 +33,7 @@ import { GitEditors } from './git-editor.js';
 import { Stashes } from './stashes.js';
 import { WorktreesControl } from './worktrees.js';
 import { LfsControl } from './lfs.js';
+import { GitFlowControl } from './gitflow.js';
 import { SubmodulesControl } from './submodules.js';
 import { Push } from './push.js';
 import { Reset } from './reset.js';
@@ -87,9 +90,41 @@ function App() {
     branchInput.current?.focus();
   };
   const [branch, setBranch] = useState('main');
-  const [terminal, setTerminal] = useState<TerminalSession>();
+  const [terminals, setTerminals] = useState<TerminalSession[]>([]);
+  const [activeTerminalId, setActiveTerminalId] = useState<string>();
   const [terminalHidden, setTerminalHidden] = useState(false);
+  const terminalCounter = useRef(0);
   const terminalHandle = useRef<TerminalHandle>(null);
+  const openNewTerminal = () => {
+    if (!snapshot || terminals.length >= MAX_TERMINAL_SESSIONS) return;
+    const nextNumber = ++terminalCounter.current;
+    const session: TerminalSession = {
+      id: crypto.randomUUID(),
+      repoId: snapshot.repository.id,
+      path: snapshot.repository.path,
+      label: `Terminal ${nextNumber}`,
+    };
+    setTerminals((current) => [...current, session]);
+    setActiveTerminalId(session.id);
+    setTerminalHidden(false);
+  };
+  const closeTerminalSession = (sessionId: string) => {
+    setTerminals((current) => {
+      const index = current.findIndex((item) => item.id === sessionId);
+      if (index < 0) return current;
+      const remaining = current.filter((item) => item.id !== sessionId);
+      if (!remaining.length) {
+        terminalCounter.current = 0;
+        setActiveTerminalId(undefined);
+        setTerminalHidden(false);
+      } else {
+        setActiveTerminalId((active) =>
+          active === sessionId ? remaining[Math.min(index, remaining.length - 1)]!.id : active,
+        );
+      }
+      return remaining;
+    });
+  };
   async function chooseFolder(method: 'open' | 'init', launcher: Element | null) {
     const cursor = snapshot?.cursor;
     const id = crypto.randomUUID();
@@ -164,18 +199,25 @@ function App() {
             command="repository.terminal"
             disabled={!snapshot}
             onClick={() => {
-              if (!terminal && snapshot)
-                setTerminal({
-                  id: crypto.randomUUID(),
-                  repoId: snapshot.repository.id,
-                  path: snapshot.repository.path,
-                });
-              setTerminalHidden(false);
-              terminalHandle.current?.focus();
+              if (!terminals.length) openNewTerminal();
+              else {
+                setTerminalHidden(false);
+                terminalHandle.current?.focus();
+              }
             }}
           >
             Terminal
           </CommandButton>
+          <span hidden>
+            <CommandButton
+              command="repository.terminalNew"
+              tabIndex={-1}
+              disabled={!snapshot || terminals.length >= MAX_TERMINAL_SESSIONS}
+              onClick={openNewTerminal}
+            >
+              New terminal
+            </CommandButton>
+          </span>
           <span className="toolbar-separator" aria-hidden="true" />
           <Integration />
           <InteractiveRebaseControl />
@@ -189,6 +231,7 @@ function App() {
           <WorktreesControl key={`worktrees:${snapshot?.repository.id}`} />
           <SubmodulesControl key={`submodules:${snapshot?.repository.id}`} />
           <LfsControl key={`lfs:${snapshot?.repository.id}`} />
+          <GitFlowControl key={`gitflow:${snapshot?.repository.id}`} />
           <CommandButton
             command="repository.openExternalEditor"
             disabled={!snapshot || !!busy}
@@ -328,14 +371,21 @@ function App() {
               <WorkingTreePanel key={snapshot.repository.id} />
             </aside>
           </main>
-          {terminal && (
+          {terminals.length > 0 && (
             <Suspense fallback={<div role="status">Loading terminal…</div>}>
               <TerminalPanel
                 ref={terminalHandle}
-                session={terminal}
+                sessions={terminals}
+                activeSessionId={activeTerminalId ?? terminals[0]!.id}
+                canCreate={!!snapshot && terminals.length < MAX_TERMINAL_SESSIONS}
                 hidden={terminalHidden}
+                onSelect={(sessionId) => {
+                  setActiveTerminalId(sessionId);
+                  setTerminalHidden(false);
+                }}
+                onNew={openNewTerminal}
                 onHide={() => setTerminalHidden(true)}
-                onClose={() => setTerminal(undefined)}
+                onCloseSession={closeTerminalSession}
               />
             </Suspense>
           )}
@@ -345,6 +395,7 @@ function App() {
               {snapshot.repository.isShallow ? ' · shallow history' : ''}
               {snapshot.repository.isSparse ? ' · sparse checkout' : ''}
             </span>
+            <ConflictPredictionBadge />
             <span>
               {snapshot.status.upstream
                 ? `${snapshot.status.upstream} · ↑${snapshot.status.ahead} ↓${snapshot.status.behind}`

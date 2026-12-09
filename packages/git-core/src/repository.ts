@@ -35,6 +35,9 @@ import type {
   StashActionOptions,
   WorktreeAdd,
   WorktreeAction,
+  GitFlowInitOptions,
+  GitFlowStartOptions,
+  GitFlowFinishOptions,
   GraphView,
   Repository,
   Ref,
@@ -55,6 +58,7 @@ import { fileHistory } from './file-history.js';
 import { commitComparison } from './file-comparison.js';
 import { WorkingTree } from './working-tree.js';
 import { Worktrees, type WorktreePrunePlan } from './worktrees.js';
+import { GitFlow, type GitFlowFinishPlan } from './gitflow.js';
 import { Submodules } from './submodules.js';
 import { SubmoduleUpdates, type SubmoduleUpdatePlan } from './submodule-updates.js';
 import { SubmoduleSync, type SubmoduleSyncPlan } from './submodule-sync.js';
@@ -96,6 +100,7 @@ export class RepositoryService {
   private submoduleUpdates = new Map<string, SubmoduleUpdatePlan>();
   private submoduleSyncPlans = new Map<string, SubmoduleSyncPlan>();
   private worktreePrunes = new Map<string, WorktreePrunePlan>();
+  private gitFlowPlans = new Map<string, GitFlowFinishPlan>();
   private processPool = new RepositoryQueue(3);
   private preferences: RepositoryPreferences;
   private referenceReader = new ReferenceReader((args, options) => this.run(args, options));
@@ -1171,6 +1176,42 @@ export class RepositoryService {
       manager: new Worktrees(repo, (args, options) => this.run(args, options), this.worktreePrunes),
     };
   }
+  private gitFlowManager(id: string) {
+    const repo = this.repositories.get(id);
+    if (!repo) throw new GitError('UNKNOWN_REPOSITORY', 'Open this repository first');
+    return {
+      repo,
+      manager: new GitFlow(
+        repo,
+        (args, options) => this.run(args, options ?? {}),
+        this.gitFlowPlans,
+      ),
+    };
+  }
+  gitFlowState(id: string, signal?: AbortSignal) {
+    const { repo, manager } = this.gitFlowManager(id);
+    return this.queue(repo.commonDir).run(false, () => manager.state(signal), signal);
+  }
+  gitFlowInit(id: string, options: GitFlowInitOptions, signal?: AbortSignal) {
+    const { repo, manager } = this.gitFlowManager(id);
+    return this.queue(repo.commonDir).run(true, () => manager.init(options, signal), signal);
+  }
+  gitFlowStart(id: string, options: GitFlowStartOptions, signal?: AbortSignal) {
+    const { repo, manager } = this.gitFlowManager(id);
+    return this.queue(repo.commonDir).run(true, () => manager.start(options, signal), signal);
+  }
+  gitFlowFinishPreview(id: string, options: GitFlowFinishOptions, signal?: AbortSignal) {
+    const { repo, manager } = this.gitFlowManager(id);
+    return this.queue(repo.commonDir).run(
+      false,
+      () => manager.previewFinish(options, signal),
+      signal,
+    );
+  }
+  gitFlowFinish(id: string, token: string, signal?: AbortSignal) {
+    const { repo, manager } = this.gitFlowManager(id);
+    return this.queue(repo.commonDir).run(true, () => manager.finish(token, signal), signal);
+  }
   private submoduleManager(id: string) {
     const repo = this.repositories.get(id);
     if (!repo) throw new GitError('UNKNOWN_REPOSITORY', 'Open this repository first');
@@ -1434,6 +1475,7 @@ export class RepositoryService {
   async dispose() {
     this.cache?.stopReadingTails();
     this.worktreePrunes.clear();
+    this.gitFlowPlans.clear();
     this.submoduleUpdates.clear();
     this.submoduleSyncPlans.clear();
     this.lfsPullPlans.clear();

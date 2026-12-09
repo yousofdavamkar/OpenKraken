@@ -380,6 +380,28 @@ async function executeGit(
     return { kind: 'stashes', state: await git.stashes(request.repoId, signal) };
   if (request.method === 'worktrees')
     return { kind: 'worktrees', state: await git.worktrees(request.repoId, signal) };
+  if (request.method === 'gitFlowState')
+    return { kind: 'gitFlowState', state: await git.gitFlowState(request.repoId, signal) };
+  if (request.method === 'gitFlowInit')
+    return {
+      kind: 'gitFlowState',
+      state: await git.gitFlowInit(request.repoId, request.options, signal),
+    };
+  if (request.method === 'gitFlowStart')
+    return {
+      kind: 'gitFlowState',
+      state: await git.gitFlowStart(request.repoId, request.options, signal),
+    };
+  if (request.method === 'gitFlowFinishPreview')
+    return {
+      kind: 'gitFlowFinishPreview',
+      preview: await git.gitFlowFinishPreview(request.repoId, request.options, signal),
+    };
+  if (request.method === 'gitFlowFinish')
+    return {
+      kind: 'gitFlowFinished',
+      ...(await git.gitFlowFinish(request.repoId, request.token, signal)),
+    };
   if (request.method === 'lfsPullPreview')
     return {
       kind: 'lfsPullPreview',
@@ -679,6 +701,9 @@ parent.on('message', (event) => {
     'addWorktree',
     'worktreeAction',
     'pruneWorktrees',
+    'gitFlowInit',
+    'gitFlowStart',
+    'gitFlowFinish',
     'files',
     'patch',
     'discardLines',

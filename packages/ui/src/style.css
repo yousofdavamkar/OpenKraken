@@ -18,13 +18,82 @@
 .terminal-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
+  gap: 8px;
+  padding: 4px 12px;
   background: var(--surface);
+  border-bottom: 1px solid var(--borderMuted);
+  flex-wrap: nowrap;
+  min-width: 0;
 }
-.terminal-toolbar button {
-  padding: 5px 10px;
+.terminal-toolbar > button {
+  padding: 4px 10px;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+.terminal-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.terminal-tab {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--borderMuted);
+  border-radius: 4px;
+  background: var(--control);
+  color: var(--secondary);
+  flex-shrink: 0;
+}
+.terminal-tab.active {
+  background: var(--editorBackground);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.terminal-tab-select {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px 3px 8px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.terminal-tab-select:hover {
+  background: transparent;
+}
+.terminal-tab-shell {
+  color: var(--muted);
+  font-size: 10px;
+}
+.terminal-tab-close,
+.terminal-tab-new {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.terminal-tab-close:hover,
+.terminal-tab-new:hover:not(:disabled) {
+  background: var(--controlHover);
+  color: var(--text);
+}
+.terminal-tab-new {
+  border: 1px solid var(--borderMuted);
+  font-size: 15px;
 }
 .terminal-path {
   flex: 1;
@@ -34,10 +103,19 @@
   white-space: nowrap;
   color: var(--muted);
 }
+.terminal-screens {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .terminal-screen {
   flex: 1;
   min-height: 0;
   padding: 4px 12px;
+}
+.terminal-screen[hidden] {
+  display: none;
 }
 .terminal-panel > p {
   margin: 4px 12px;
@@ -2640,6 +2718,9 @@ section[aria-label='Staged'] .working-heading button {
 [data-command='repository.lfs'] {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='12' cy='6' rx='8' ry='3'/%3E%3Cpath d='M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'/%3E%3C/svg%3E");
 }
+[data-command='repository.gitflow'] {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='5' r='2'/%3E%3Ccircle cx='6' cy='19' r='2'/%3E%3Ccircle cx='18' cy='8' r='2'/%3E%3Ccircle cx='18' cy='16' r='2'/%3E%3Cpath d='M6 7v10M18 10v4M6 9c0 3 12 0 12 3'/%3E%3C/svg%3E");
+}
 [data-command='repository.clone'] {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12M7 10l5 5 5-5M4 15v5h16v-5'/%3E%3C/svg%3E");
 }
@@ -3299,4 +3380,106 @@ aside.refs h3.ref-section-heading::before {
 .discover-item-info small {
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+/* Git-Flow dialog. */
+.gitflow-dialog {
+  max-width: 720px;
+}
+.gitflow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.gitflow-start-row {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.gitflow-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.gitflow-summary p {
+  margin: 0;
+}
+.gitflow-checkbox {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+}
+.gitflow-checkbox input {
+  width: auto !important;
+  margin: 0;
+}
+.gitflow-branches {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+.gitflow-group h3 {
+  margin: 4px 0 6px;
+}
+.gitflow-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+}
+.gitflow-branch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--borderMuted);
+}
+.gitflow-branch-row:last-child {
+  border-bottom: none;
+}
+.gitflow-branch-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+/* Periodic conflict prediction footer badge. */
+.prediction-badge {
+  padding: 1px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.prediction-clean {
+  background: var(--branchBadgeBackground);
+  color: var(--branchBadgeText);
+  border-color: color-mix(in srgb, var(--branchBadgeText) 45%, transparent);
+}
+.prediction-conflict {
+  background: var(--errorBackground);
+  color: var(--dangerText);
+  border-color: var(--dangerBorder);
+}
+.prediction-warning {
+  background: var(--tagBadgeBackground);
+  color: var(--tagBadgeText);
+  border-color: color-mix(in srgb, var(--tagBadgeText) 45%, transparent);
+}
+.prediction-status {
+  color: var(--muted);
+  white-space: nowrap;
 }

@@ -54,6 +54,8 @@ import {
   worktreePrunePreviewSchema,
 } from './worktrees.js';
 export * from './worktrees.js';
+import { gitFlowRequests, gitFlowResults } from './gitflow.js';
+export * from './gitflow.js';
 export * from './terminal.js';
 import {
   appearanceModeSchema,
@@ -1108,6 +1110,7 @@ export const providerGitOperationSchema = z.discriminatedUnion('method', [
 ]);
 const workingRequests = [
   ...worktreeRequests,
+  ...gitFlowRequests,
   ...submoduleRequests,
   ...lfsRequests,
   ...lfsTransferRequests,
@@ -2200,6 +2203,7 @@ export const resultSchema = z.discriminatedUnion('kind', [
     .object({ kind: z.literal('worktreePrunePreview'), preview: worktreePrunePreviewSchema })
     .strict(),
   z.object({ kind: z.literal('worktrees'), state: worktreeStateSchema }).strict(),
+  ...gitFlowResults,
   z
     .object({ kind: z.literal('submoduleUpdatePreview'), preview: submoduleUpdatePreviewSchema })
     .strict(),

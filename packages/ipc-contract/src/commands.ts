@@ -25,6 +25,16 @@ export const commandCatalog = {
     category: 'Repository',
     keywords: 'shell console command line',
   },
+  'repository.terminalNew': {
+    label: 'New terminal',
+    category: 'Repository',
+    keywords: 'shell console command line tab session',
+  },
+  'repository.gitflow': {
+    label: 'Git-Flow',
+    category: 'Repository',
+    keywords: 'gitflow feature release hotfix branch workflow develop',
+  },
   'app.appearance': {
     label: 'Appearance',
     category: 'Settings',

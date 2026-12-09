@@ -330,9 +330,13 @@ function callService(request: ServiceRequest, signal?: AbortSignal): Promise<Ser
                 'startOperation',
                 'interactiveRebase',
                 'reset',
+                'gitFlowFinish',
               ].includes(request.method)
             ? 210000
-            : request.method === 'commit' || request.method === 'reference'
+            : request.method === 'commit' ||
+                request.method === 'reference' ||
+                request.method === 'gitFlowInit' ||
+                request.method === 'gitFlowStart'
               ? 180000
               : 60000,
     );
@@ -2114,7 +2118,8 @@ export function startDesktop(
       !nativeDrafts &&
       !workingFileDrafts &&
       !crashReports &&
-      !updates
+      !updates &&
+      !terminals.size
     )
       return;
     event.preventDefault();
