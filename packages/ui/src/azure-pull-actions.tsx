@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerAzureCompletePullIntentSchema,
   providerAzureCreatePullIntentSchema,
@@ -93,8 +94,8 @@ export function AzureThreadActionDialog({
   const [changed, setChanged] = useState(false);
   const [inspectedThreads, setInspectedThreads] = useState<ProviderAzureThread[]>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -412,8 +413,8 @@ export function AzureVoteDialog({
   const [changed, setChanged] = useState(false);
   const [observed, setObserved] = useState<ProviderAzurePullDetails>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -654,8 +655,8 @@ export function AzureCompletePullDialog({
   const [changed, setChanged] = useState(false);
   const [observed, setObserved] = useState<ProviderAzurePullDetails>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -932,8 +933,8 @@ export function AzureCreatePullDialog({
   const [changed, setChanged] = useState(false);
   const [observed, setObserved] = useState<ProviderAzurePullSummary[]>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

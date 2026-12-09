@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerBitbucketDcMergeIntentSchema,
   providerBitbucketMergeIntentSchema,
@@ -78,8 +79,8 @@ export function BitbucketMergeDialog({
   >();
   const [attempt, setAttempt] = useState(0);
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       cancelled.current = true;
       if (request.current) void window.openkraken.cancel(request.current);

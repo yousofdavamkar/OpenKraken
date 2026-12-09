@@ -1,6 +1,8 @@
 import { observeSubmodules } from './submodule-observer.js';
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type {
   SubmoduleAddPreview,
   SubmoduleRemovePreview,
@@ -147,8 +149,8 @@ function SubmoduleDialog({ repoId, close }: { repoId: string; close: () => void 
       setPending(false);
     }
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     void load();
   }, []);
   const open = async (submoduleId: string) => {
@@ -846,6 +848,7 @@ function SubmoduleDialog({ repoId, close }: { repoId: string; close: () => void 
   );
 }
 export function SubmodulesControl() {
+  const { messages } = useMessages();
   const { snapshot, busy } = useRepository();
   const [open, setOpen] = useState(false);
   return (
@@ -855,7 +858,7 @@ export function SubmodulesControl() {
         disabled={!snapshot || snapshot.repository.isBare || !!busy}
         onClick={() => setOpen(true)}
       >
-        Submodules
+        {messages.submodulesButton}
       </CommandButton>
       {open && snapshot && (
         <SubmoduleDialog

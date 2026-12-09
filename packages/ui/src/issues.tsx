@@ -1,4 +1,6 @@
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import type {
@@ -53,8 +55,8 @@ function EditIssueCommentDialog({
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -224,8 +226,8 @@ function DeleteIssueCommentDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -1002,9 +1004,7 @@ function IssueDialog({ close }: { close: () => void }) {
   const [target, setTarget] = useState<RepositorySelection>();
   const [version, setVersion] = useState(0);
   const [state, setState] = useState<ProviderIssueListOptions['state']>('open');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   return (
     <dialog
       ref={dialog}
@@ -1091,11 +1091,12 @@ function IssueDialog({ close }: { close: () => void }) {
   );
 }
 export function Issues() {
+  const { messages } = useMessages();
   const [opened, setOpened] = useState(false);
   return (
     <>
       <CommandButton command="providers.issues" onClick={() => setOpened(true)}>
-        Issues
+        {messages.issuesButton}
       </CommandButton>
       {opened && <IssueDialog close={() => setOpened(false)} />}
     </>

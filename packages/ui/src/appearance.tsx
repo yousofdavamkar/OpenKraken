@@ -1,18 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   parseUserTheme,
   themeColorNames,
   type AppearancePreferences,
 } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { acceptAppearance } from './theme.js';
+
 function AppearanceDialog({
   initial,
+  returnFocusTo,
   onClose,
 }: {
   initial: AppearancePreferences;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
 }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState(initial);
   const [mode, setMode] = useState(initial.mode);
@@ -31,9 +37,9 @@ function AppearanceDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+
+  useDialogFocusRestore(dialog, { returnFocusTo });
+
   const save = async () => {
     if (saving) return;
     setSaving(true);
@@ -64,15 +70,15 @@ function AppearanceDialog({
     <dialog
       ref={dialog}
       className="reference-dialog appearance-dialog"
-      aria-label="Appearance"
+      aria-label={messages.appearanceTitle}
       onCancel={(event) => {
         event.preventDefault();
         if (!saving) onClose();
       }}
     >
-      <h2>Appearance</h2>
+      <h2>{messages.appearanceTitle}</h2>
       <label>
-        Color theme
+        {messages.colorThemeLabel}
         <select
           value={mode}
           disabled={saving}
@@ -81,18 +87,18 @@ function AppearanceDialog({
             setSaved(false);
           }}
         >
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
-          <option value="system">System</option>
-          <option value="custom">Custom</option>
+          <option value="dark">{messages.themeDark}</option>
+          <option value="light">{messages.themeLight}</option>
+          <option value="system">{messages.themeSystem}</option>
+          <option value="custom">{messages.themeCustom}</option>
         </select>
       </label>
-      {mode === 'system' && <p>Follow your device’s light or dark preference.</p>}
+      {mode === 'system' && <p>{messages.themeSystemHelp}</p>}
       {mode === 'custom' && (
         <>
-          <p>Choose a light or dark base and override named colors with hex values.</p>
+          <p>{messages.themeCustomHelp}</p>
           <label>
-            Custom theme JSON
+            {messages.customThemeJsonLabel}
             <textarea
               rows={12}
               spellCheck={false}
@@ -106,7 +112,7 @@ function AppearanceDialog({
             />
           </label>
           <details>
-            <summary>Available color tokens</summary>
+            <summary>{messages.availableColorTokens}</summary>
             <p className="theme-token-names">{themeColorNames.join(', ')}</p>
           </details>
         </>
@@ -116,32 +122,40 @@ function AppearanceDialog({
           {state.warning === 'unsupported-version'
             ? 'Saved settings were written by a newer version of OpenKraken and are preserved read-only. Upgrade OpenKraken before saving changes.'
             : state.warning === 'corrupt'
-              ? 'Saved settings are damaged. Apply will preserve a backup before repairing them.'
-              : 'Saved settings cannot be read. Check the settings file and restart before saving.'}
+              ? messages.settingsCorruptWarning
+              : messages.settingsUnreadableWarning}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {saved && <p role="status">Appearance saved.</p>}
+      {saved && (
+        <p role="status" aria-live="polite">
+          {messages.appearanceSaved}
+        </p>
+      )}
       <div className="dialog-actions">
-        <button disabled={saving} onClick={onClose}>
-          Close
+        <button type="button" disabled={saving} onClick={onClose}>
+          {messages.closeButton}
         </button>
         <button
+          type="button"
           disabled={
             saving || state.warning === 'unreadable' || state.warning === 'unsupported-version'
           }
           onClick={() => void save()}
         >
-          Apply
+          {messages.applyButton}
         </button>
       </div>
     </dialog>
   );
 }
+
 export function Appearance() {
+  const { messages } = useMessages();
   const [state, setState] = useState<AppearancePreferences>();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
+  const opener = useRef<HTMLButtonElement | null>(null);
   const open = async () => {
     if (opening || document.querySelector('dialog[open]')) return;
     setOpening(true);
@@ -163,11 +177,29 @@ export function Appearance() {
   };
   return (
     <>
-      <CommandButton command="app.appearance" disabled={opening} onClick={() => void open()}>
-        Appearance
+      <CommandButton
+        command="app.appearance"
+        disabled={opening}
+        onClick={(event) => {
+          opener.current = event.currentTarget;
+          void open();
+        }}
+      >
+        {messages.appearanceButton}
       </CommandButton>
       {error && <span role="alert">{error}</span>}
-      {state && <AppearanceDialog initial={state} onClose={() => setState(undefined)} />}
+      {state && (
+        <AppearanceDialog
+          initial={state}
+          returnFocusTo={opener.current}
+          onClose={() => {
+            setState(undefined);
+            queueMicrotask(() => {
+              if (opener.current?.isConnected) opener.current.focus();
+            });
+          }}
+        />
+      )}
     </>
   );
 }

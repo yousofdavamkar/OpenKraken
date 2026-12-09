@@ -22,6 +22,7 @@ import { OperationPanel } from './operation.js';
 import { DiscardDialog } from './discard-dialog.js';
 import { WorkingDiffDialog } from './working-diff.js';
 import { useRepository, waitForBackground } from './store.js';
+import { useMessages } from './messages.js';
 import { registerCommitMessageInserter, useCommitDraft } from './commit-draft.js';
 import { AiActionDialog, isAiReady, useAiAssistant } from './ai-assistant.js';
 const WorkingFileDraftList = lazy(() =>
@@ -36,6 +37,7 @@ const FileComparisonDialog = lazy(() =>
   import('./file-comparison.js').then((module) => ({ default: module.FileComparisonDialog })),
 );
 export function WorkingTreePanel() {
+  const { messages } = useMessages();
   const { snapshot, busy: active, syncing, workingState: state } = useRepository();
   const busy = syncing ? undefined : active;
   const [comparison, setComparison] = useState<WorkingComparisonOptions>();
@@ -384,15 +386,15 @@ export function WorkingTreePanel() {
         />
       )}
       <h2>
-        Working tree <span>{status.entries.length}</span>
+        {messages.workingTreeHeading} <span>{status.entries.length}</span>
       </h2>
       {snapshot.repository.isBare ? (
-        <p className="muted">Bare repository</p>
+        <p className="muted">{messages.bareRepository}</p>
       ) : (
         <>
           <div className="working-actions">
             <button disabled={!!busy} onClick={() => setDraftCheckout(repoId)}>
-              Saved file drafts
+              {messages.savedFileDraftsButton}
             </button>
             <CommandButton
               command="worktree.undo"
@@ -400,7 +402,7 @@ export function WorkingTreePanel() {
               title={state?.undo?.label}
               onClick={() => void mutate({ id: crypto.randomUUID(), method: 'undo', repoId })}
             >
-              Undo
+              {messages.undoButton}
             </CommandButton>
             <CommandButton
               command="worktree.redo"
@@ -410,7 +412,7 @@ export function WorkingTreePanel() {
                 void mutate({ id: crypto.randomUUID(), method: 'undo', repoId, redo: true })
               }
             >
-              Redo
+              {messages.redoButton}
             </CommandButton>
           </div>
           {error && (

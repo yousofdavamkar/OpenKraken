@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { DeleteRemotePlan } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 import { ProviderGitAccount } from './provider-git-account.js';
@@ -23,8 +24,8 @@ function DeleteDialog({
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     let alive = true;
     const id = crypto.randomUUID();
     setPending(true);

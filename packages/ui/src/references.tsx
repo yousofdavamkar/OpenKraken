@@ -1,5 +1,7 @@
 import { CommandButton } from './commands.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { Ref, ReferenceOptions } from '@openkraken/ipc-contract';
 import { useRepository, waitForBackground } from './store.js';
 export async function executeReference(repoId: string, options: ReferenceOptions) {
@@ -56,9 +58,7 @@ export function ReferenceDialog({
     deleteBranch: 'Delete branch',
   }[action];
   const deleting = action === 'deleteTag' || action === 'deleteBranch';
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const submit = async () => {
     if (!snapshot) return;
     const repoId = snapshot.repository.id;
@@ -210,6 +210,7 @@ export function ReferenceDialog({
   );
 }
 export function NewReferences() {
+  const { messages } = useMessages();
   const { snapshot, detail, selection, busy: active, syncing } = useRepository();
   const busy = syncing ? undefined : active;
   const [action, setAction] = useState<Action>();
@@ -233,14 +234,14 @@ export function NewReferences() {
         disabled={!!busy || !oid}
         onClick={() => show('createBranch')}
       >
-        New branch
+        {messages.newBranchButton}
       </CommandButton>
       <CommandButton
         command="references.tag"
         disabled={!!busy || !oid}
         onClick={() => show('createTag')}
       >
-        New tag
+        {messages.newTagButton}
       </CommandButton>
       {action && (
         <ReferenceDialog action={action} target={target} close={() => setAction(undefined)} />

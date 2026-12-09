@@ -755,6 +755,21 @@ export const fileHistoryPageSchema = z
 export type FileHistoryOptions = z.infer<typeof fileHistoryOptionsSchema>;
 export type FileHistoryEntry = z.infer<typeof fileHistoryEntrySchema>;
 export type FileHistoryPage = z.infer<typeof fileHistoryPageSchema>;
+export const MAX_TRACKED_FILES = 50000;
+export const trackedFileEntrySchema = z
+  .object({
+    path: z.string().min(1).max(32768),
+    pathBytes: pathBytesSchema,
+  })
+  .strict();
+export const trackedFilesResultSchema = z
+  .object({
+    files: z.array(trackedFileEntrySchema).max(MAX_TRACKED_FILES),
+    truncated: z.boolean(),
+  })
+  .strict();
+export type TrackedFileEntry = z.infer<typeof trackedFileEntrySchema>;
+export type TrackedFilesResult = z.infer<typeof trackedFilesResultSchema>;
 export const textEncodingSchema = z.enum([
   'UTF-8',
   'UTF-16LE',
@@ -1278,6 +1293,13 @@ const workingRequests = [
       method: z.literal('fileHistory'),
       repoId: repoIdSchema,
       options: fileHistoryOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('trackedFiles'),
+      repoId: repoIdSchema,
     })
     .strict(),
   z
@@ -3106,6 +3128,13 @@ export const resultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('commitFiles'), files: commitFilesSchema }).strict(),
   z.object({ kind: z.literal('fileComparison'), comparison: fileComparisonSchema }).strict(),
   z.object({ kind: z.literal('fileHistory'), page: fileHistoryPageSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('trackedFiles'),
+      files: z.array(trackedFileEntrySchema).max(MAX_TRACKED_FILES),
+      truncated: z.boolean(),
+    })
+    .strict(),
   z.object({ kind: z.literal('workingFile'), file: workingFileSchema }).strict(),
   z
     .object({ kind: z.literal('blameComplete'), lines: z.number().int().min(0).max(50000) })

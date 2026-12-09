@@ -411,23 +411,81 @@ export class WorkingTree {
     );
     return this.state();
   }
+  private validateRelativePath(encoded: string) {
+    const path = Buffer.from(encoded, 'base64');
+    if (
+      path.toString('base64') !== encoded ||
+      !path.length ||
+      path.includes(0) ||
+      path[0] === 47 ||
+      path
+        .toString()
+        .split('/')
+        .some((p) => !p || p === '..' || p === '.' || p.toLowerCase() === '.git')
+    )
+      throw new GitError('INVALID_PATH', 'Invalid repository-relative path');
+    return path;
+  }
+  private async editablePath(encoded: string, signal?: AbortSignal, indexFile?: string) {
+    const path = this.validateRelativePath(encoded);
+    const { status } = await this.state(signal);
+    if (status.entries.some((entry) => entry.pathBytes === encoded)) return;
+    let utf8Path: string | undefined;
+    try {
+      utf8Path = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(path);
+    } catch {
+      utf8Path = undefined;
+    }
+    let matched = false;
+    if (utf8Path !== undefined) {
+      const tracked = await this.run(['--literal-pathspecs', 'ls-files', '-z', '--', utf8Path], {
+        indexFile,
+        signal,
+        maxBytes: 128 * 1024,
+      });
+      const records = tracked.stdout.length ? tracked.stdout.subarray(0, -1) : Buffer.alloc(0);
+      let start = 0;
+      for (let i = 0; i <= records.length; i++) {
+        if (i === records.length || records[i] === 0) {
+          if (i > start && records.subarray(start, i).equals(path)) {
+            matched = true;
+            break;
+          }
+          start = i + 1;
+        }
+      }
+    } else {
+      const found = new AbortController();
+      const combined = signal ? AbortSignal.any([signal, found.signal]) : found.signal;
+      const decoder = new NulDecoder((record) => {
+        if (!matched && record.equals(path)) {
+          matched = true;
+          found.abort();
+        }
+      });
+      try {
+        await this.run(['ls-files', '-z'], {
+          indexFile,
+          signal: combined,
+          maxBytes: 16 * 1024 * 1024,
+          onStdout: (chunk) => {
+            if (!matched) decoder.push(chunk);
+          },
+        });
+      } catch (error) {
+        if (signal?.aborted || !matched) throw error;
+      }
+    }
+    if (!matched)
+      throw new GitError('STALE_STATUS', 'The selected file changed; refresh the working tree');
+  }
   private async paths(selected: string[], signal?: AbortSignal) {
     if (!selected.length || selected.length > 10000)
       throw new GitError('INVALID_PATH', 'Select between one and 10,000 files');
     const { status } = await this.state(signal);
     const paths = new Map<string, Buffer>();
     for (const encoded of selected) {
-      const path = Buffer.from(encoded, 'base64');
-      if (
-        path.toString('base64') !== encoded ||
-        path.includes(0) ||
-        path[0] === 47 ||
-        path
-          .toString()
-          .split('/')
-          .some((p) => !p || p === '..' || p === '.' || p.toLowerCase() === '.git')
-      )
-        throw new GitError('INVALID_PATH', 'Invalid repository-relative path');
+      const path = this.validateRelativePath(encoded);
       const entry = status.entries.find((e) => e.pathBytes === encoded);
       if (!entry)
         throw new GitError('STALE_STATUS', 'The selected file changed; refresh the working tree');
@@ -1410,7 +1468,7 @@ export class WorkingTree {
   private async editorContext(input: WorkingFileOptions, signal?: AbortSignal, indexFile?: string) {
     const options = workingFileOptionsSchema.parse(input);
     await this.noOperation();
-    await this.paths([options.pathBytes], signal);
+    await this.editablePath(options.pathBytes, signal, indexFile);
     return readWorkingFile(
       this.backups,
       (args, settings) => this.run(args, { ...settings, indexFile }),

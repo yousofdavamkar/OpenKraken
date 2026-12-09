@@ -1,5 +1,7 @@
 import { CommandButton } from './commands.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type {
   InteractiveRebase,
   InteractiveRebasePreview,
@@ -26,9 +28,7 @@ export function RebaseDialog({
   const [steps, setSteps] = useState<Step[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const update = (index: number, change: Partial<Step>) =>
     setSteps((steps) =>
       steps.map((step, position) => (position === index ? { ...step, ...change } : step)),
@@ -266,6 +266,7 @@ export function RebaseDialog({
   );
 }
 export function InteractiveRebaseControl() {
+  const { messages } = useMessages();
   const { snapshot, workingState, detail, selection, busy, syncing } = useRepository();
   const [review, setReview] = useState<{ snapshot: Snapshot; selected?: string }>();
   if (!snapshot || snapshot.repository.isBare) return null;
@@ -287,7 +288,7 @@ export function InteractiveRebaseControl() {
           });
         }}
       >
-        Interactive rebase
+        {messages.interactiveRebaseButton}
       </CommandButton>
       {review && <RebaseDialog {...review} close={() => setReview(undefined)} />}
     </>

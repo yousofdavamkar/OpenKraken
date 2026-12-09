@@ -1,5 +1,7 @@
 import { CommandButton } from './commands.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { PullOptions, Result } from '@openkraken/ipc-contract';
 import { ProviderGitAccount } from './provider-git-account.js';
 import { GitProgress } from './git-progress.js';
@@ -23,9 +25,7 @@ function PullDialog({ repoId, close }: { repoId: string; close: () => void }) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const upstream = useRepository((state) => state.snapshot?.status.upstream);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const submit = async () => {
     setPending(true);
     setNotice('');
@@ -209,6 +209,7 @@ function PullDialog({ repoId, close }: { repoId: string; close: () => void }) {
   );
 }
 export function Pull() {
+  const { messages } = useMessages();
   const { snapshot, busy, syncing } = useRepository();
   const [opened, setOpened] = useState(false);
   if (!snapshot) return null;
@@ -219,7 +220,7 @@ export function Pull() {
         disabled={!!busy && !syncing}
         onClick={() => setOpened(true)}
       >
-        Pull
+        {messages.pullButton}
       </CommandButton>
       {opened && (
         <PullDialog

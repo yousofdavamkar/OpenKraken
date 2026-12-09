@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ProviderPullComment, ProviderPullThread } from '@openkraken/ipc-contract';
 import type { PullContext } from './pull-review.js';
@@ -29,8 +30,8 @@ function EditPullCommentDialog({
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -201,8 +202,8 @@ function DeletePullCommentDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };
@@ -297,8 +298,8 @@ function ResolveThreadDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       if (request.current) void window.openkraken.cancel(request.current);
     };

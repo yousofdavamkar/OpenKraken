@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { WorkingDiff } from '@openkraken/ipc-contract';
 type Row =
@@ -25,9 +26,7 @@ export function WorkingDiffDialog({
     scroll = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const rows = useMemo<Row[]>(
     () =>
       diff.hunks.flatMap((h, i) => [

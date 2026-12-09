@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { ProviderRepositoryPicker } from './provider-repositories.js';
 import { GitProgress } from './git-progress.js';
 import { useRepository } from './store.js';
@@ -19,9 +20,7 @@ export function CloneDialog({ close: unmount }: { close: () => void }) {
   const [sparse, setSparse] = useState(false);
   const [directories, setDirectories] = useState('');
   const [pending, setPending] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const submit = async () => {
     setPending(true);
     setBrowsing(false);

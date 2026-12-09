@@ -1,6 +1,7 @@
 import { useMergeDraft } from './merge-draft.js';
 import { MergeDraftClose } from './merge-draft-close.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerMergeRequestMergeIntentSchema,
   type ProviderPullOptions,
@@ -140,8 +141,8 @@ export function GitLabMergeDialog({
   const [changed, setChanged] = useState(false);
   const [observed, setObserved] = useState<ProviderMergeRequestDetails>();
   const [attempt, setAttempt] = useState(0);
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       cancelled.current = true;
       if (request.current) void window.openkraken.cancel(request.current);

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type { UpdateState } from '@openkraken/ipc-contract';
 
 const failures: Record<NonNullable<UpdateState['error']>, string> = {
@@ -66,6 +68,7 @@ function UpdatesDialog({
   onClose: () => void;
   onState: (state: UpdateState) => void;
 }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<UpdateState>();
@@ -74,8 +77,8 @@ function UpdatesDialog({
   const [pendingAutomatic, setPendingAutomatic] = useState<boolean | null>(null);
   const preferenceChange = useRef(0);
   const savingAutomatic = pendingAutomatic !== null;
+  useDialogFocusRestore(dialog, { initialFocus: closeButton });
   useEffect(() => {
-    dialog.current?.showModal();
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
@@ -291,7 +294,7 @@ function UpdatesDialog({
           </button>
         )}
         <button ref={closeButton} autoFocus onClick={dismiss}>
-          Close
+          {messages.closeButton}
         </button>
       </div>
     </dialog>
@@ -299,6 +302,7 @@ function UpdatesDialog({
 }
 
 export function UpdatesControl() {
+  const { messages } = useMessages();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<UpdateState>();
   useEffect(() => {
@@ -342,12 +346,13 @@ export function UpdatesControl() {
   return (
     <>
       <button
-        aria-label="Updates"
+        aria-label={messages.updatesButton}
         aria-describedby={available ? 'update-available-notice' : undefined}
         title={available}
         onClick={() => setOpen(true)}
       >
-        Updates{available && <span aria-hidden="true"> •</span>}
+        {messages.updatesButton}
+        {available && <span aria-hidden="true"> •</span>}
       </button>
       <span id="update-available-notice" className="sr-only" aria-live="polite">
         {available}

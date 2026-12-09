@@ -1,5 +1,7 @@
 import { CommandButton } from './commands.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type {
   Snapshot,
   StartOperation,
@@ -32,9 +34,7 @@ export function IntegrationDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [prediction, setPrediction] = useState<MergePrediction>();
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   const predict = async () => {
     const repoId = snapshot.repository.id;
     if (!state.head.oid) return;
@@ -273,6 +273,7 @@ export function IntegrationDialog({
   );
 }
 export function Integration() {
+  const { messages } = useMessages();
   const { snapshot, workingState, detail, selection, busy, syncing } = useRepository();
   const [review, setReview] = useState<{
     snapshot: Snapshot;
@@ -300,7 +301,7 @@ export function Integration() {
             });
         }}
       >
-        Integrate commits
+        {messages.integrateCommitsButton}
       </CommandButton>
       {review && <IntegrationDialog {...review} close={() => setReview(undefined)} />}
     </>

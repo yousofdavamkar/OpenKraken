@@ -1,6 +1,7 @@
 import { editorTheme } from './editor-theme.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BlamePanel } from './blame.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { FileHistoryPanel } from './file-history.js';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Compartment, EditorState, type Text } from '@codemirror/state';
@@ -263,6 +264,7 @@ export function FileComparisonDialog({
   options,
   initialHistory = false,
   initialBlame = false,
+  returnFocusTo,
   onClose,
   onSelectLines,
 }: {
@@ -270,6 +272,7 @@ export function FileComparisonDialog({
   options: CommitComparisonOptions | WorkingComparisonOptions;
   initialHistory?: boolean;
   initialBlame?: boolean;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
   onSelectLines?: () => void;
 }) {
@@ -285,9 +288,7 @@ export function FileComparisonDialog({
   const [encoding, setEncoding] = useState<TextEncoding>();
   const [allowLarge, setAllowLarge] = useState(false);
   const [words, setWords] = useState(true);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog, { returnFocusTo });
   const { pathBytes } = selection;
   const commit = 'commit' in selection ? selection.commit : undefined;
   const parent = 'parent' in selection ? selection.parent : undefined;

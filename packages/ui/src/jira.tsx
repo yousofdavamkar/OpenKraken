@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import {
   jiraBranchSlug,
   jiraConnectSchema,
@@ -74,9 +76,9 @@ function JiraWriteDialog({
   const [changed, setChanged] = useState(false);
   const [inspection, setInspection] = useState<JiraInspection>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     alive.current = true;
-    dialog.current?.showModal();
     return () => {
       alive.current = false;
       if (activeRequest.current) void window.openkraken.cancel(activeRequest.current);
@@ -1302,9 +1304,9 @@ function JiraDialog({ close }: { close: () => void }) {
     }
   };
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     alive.current = true;
-    dialog.current?.showModal();
     void loadAccounts();
     return () => {
       alive.current = false;
@@ -1465,11 +1467,12 @@ function JiraDialog({ close }: { close: () => void }) {
 }
 
 export function JiraControl() {
+  const { messages } = useMessages();
   const [opened, setOpened] = useState(false);
   return (
     <>
       <CommandButton command="providers.jira" onClick={() => setOpened(true)}>
-        Jira
+        {messages.jiraButton}
       </CommandButton>
       {opened && <JiraDialog close={() => setOpened(false)} />}
     </>

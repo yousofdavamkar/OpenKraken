@@ -1,6 +1,7 @@
 import { useReviewDraft } from './review-draft.js';
 import { editorTheme } from './editor-theme.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { EditorState } from '@codemirror/state';
 import { Decoration, EditorView, keymap, lineNumbers } from '@codemirror/view';
@@ -618,8 +619,8 @@ function ReviewDialog({
     }
   };
   const [unprotected, setUnprotected] = useState(false);
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     return () => {
       cancelled.current = true;
       if (request.current) void window.openkraken.cancel(request.current);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { create } from 'zustand';
 import {
   CONFLICT_PREDICTION_INTERVALS,
@@ -188,9 +189,7 @@ function ConflictPredictionDialog({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { result, checking, error, nextRetrySeconds, triggerNow } = useConflictPrediction();
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
 
   return (
     <dialog

@@ -1,5 +1,7 @@
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type {
   LfsLockPreview,
   LfsLocks,
@@ -153,8 +155,8 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
       setPending(false);
     }
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     void load();
   }, []);
   const prepare = async () => {
@@ -970,6 +972,7 @@ function LfsDialog({ repoId, close }: { repoId: string; close: () => void }) {
   );
 }
 export function LfsControl() {
+  const { messages } = useMessages();
   const { snapshot, busy } = useRepository();
   const [open, setOpen] = useState(false);
   return (
@@ -979,7 +982,7 @@ export function LfsControl() {
         disabled={!snapshot || snapshot.repository.isBare || !!busy}
         onClick={() => setOpen(true)}
       >
-        Git LFS
+        {messages.gitLfsButton}
       </CommandButton>
       {open && snapshot && (
         <LfsDialog repoId={snapshot.repository.id} close={() => setOpen(false)} />

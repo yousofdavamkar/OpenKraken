@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { AgentSession, AgentStatusState } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { subscribeDesktopEvents } from './desktop-events.js';
 import { useRepository } from './store.js';
 
@@ -123,9 +125,8 @@ function AgentStatusDialog({
   const [statusMessage, setStatusMessage] = useState('');
   const [copiedMessage, setCopiedMessage] = useState('');
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  const { messages } = useMessages();
+  useDialogFocusRestore(dialog);
 
   const save = async () => {
     if (saving) return;
@@ -280,7 +281,7 @@ function AgentStatusDialog({
 
       <div className="dialog-actions">
         <button type="button" disabled={saving} onClick={onClose}>
-          Close
+          {messages.closeButton}
         </button>
         <button
           type="button"
@@ -292,7 +293,7 @@ function AgentStatusDialog({
           }
           onClick={() => void save()}
         >
-          Apply
+          {messages.applyButton}
         </button>
       </div>
     </dialog>
@@ -300,6 +301,7 @@ function AgentStatusDialog({
 }
 
 export function AgentStatusControl() {
+  const { messages } = useMessages();
   const snapshot = useRepository((store) => store.snapshot);
   const { state, dialogOpen } = useAgentStatus();
   const [opening, setOpening] = useState(false);
@@ -338,7 +340,7 @@ export function AgentStatusControl() {
           void open();
         }}
       >
-        Agent status
+        {messages.agentStatusButton}
       </CommandButton>
       {error && <span role="alert">{error}</span>}
       {dialogOpen && state && (

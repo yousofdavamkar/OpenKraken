@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type { DiscardPreview } from '@openkraken/ipc-contract';
 export function DiscardDialog({
   preview,
@@ -16,9 +17,7 @@ export function DiscardDialog({
   onCancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   return (
     <dialog
       ref={dialog}

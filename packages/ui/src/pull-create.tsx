@@ -1,5 +1,6 @@
 import { ProviderDraftEncryptionUnavailable, usePullDraft } from './review-draft.js';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { AiActionDialog, isAiReady, useAiAssistant } from './ai-assistant.js';
 import { useRepository } from './store.js';
 import {
@@ -126,8 +127,8 @@ export function PullCreationDialog({
       requests.current.delete(request.id);
     }
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     const pending = requests.current;
     return () => {
       cancelled.current = true;

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import type {
   Worktree,
   WorktreeAction,
@@ -63,8 +65,8 @@ function WorktreeDialog({ repoId, close }: { repoId: string; close: () => void }
       setPending(false);
     }
   };
+  useDialogFocusRestore(dialog);
   useEffect(() => {
-    dialog.current?.showModal();
     void load();
   }, []);
   const open = async (worktreeId: string) => {
@@ -503,6 +505,7 @@ function WorktreeDialog({ repoId, close }: { repoId: string; close: () => void }
 }
 
 export function WorktreesControl() {
+  const { messages } = useMessages();
   const { snapshot, busy } = useRepository();
   const [open, setOpen] = useState(false);
   return (
@@ -512,7 +515,7 @@ export function WorktreesControl() {
         disabled={!snapshot || !!busy}
         onClick={() => setOpen(true)}
       >
-        Worktrees
+        {messages.worktreesButton}
       </CommandButton>
       {open && snapshot && (
         <WorktreeDialog repoId={snapshot.repository.id} close={() => setOpen(false)} />

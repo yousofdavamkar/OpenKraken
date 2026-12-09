@@ -8,6 +8,7 @@ import {
   type ActivityState,
 } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
+import { useMessages } from './messages.js';
 const outcomes: Record<ActivityEntry['outcome'], string> = {
   running: 'Running',
   succeeded: 'Succeeded',
@@ -278,6 +279,7 @@ function ActivityDialog({ close }: { close: () => void }) {
   );
 }
 export function Activity() {
+  const { messages } = useMessages();
   const [open, setOpen] = useState(false);
   const initiator = useRef<HTMLButtonElement | null>(null);
   return (
@@ -289,7 +291,7 @@ export function Activity() {
           setOpen(true);
         }}
       >
-        Activity
+        {messages.activityButton}
       </CommandButton>
       {open && (
         <ActivityDialog

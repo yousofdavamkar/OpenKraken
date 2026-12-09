@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import type {
   ProviderCommentTarget,
   ReviewDraft,
@@ -30,9 +31,7 @@ function DraftList({ scope, close }: { scope: Scope; close: () => void }) {
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [initial] = useState(scope);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     let live = true;
     void window.openkraken

@@ -11,6 +11,8 @@ import {
   type AiState,
 } from '@openkraken/ipc-contract';
 import { CommandButton } from './commands.js';
+import { useDialogFocusRestore } from './dialog-focus.js';
+import { useMessages } from './messages.js';
 import { useRepository } from './store.js';
 
 interface AiAssistantStore {
@@ -86,9 +88,7 @@ export function AiActionDialog({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
 
   useEffect(() => {
     let alive = true;
@@ -444,6 +444,7 @@ function AiAssistantSettingsDialog({
   initial: AiState;
   onClose: () => void;
 }) {
+  const { messages } = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const snapshot = useRepository((store) => store.snapshot);
   const [state, setState] = useState(initial);
@@ -458,9 +459,7 @@ function AiAssistantSettingsDialog({
   const [baseRef, setBaseRef] = useState('');
   const [draftTarget, setDraftTarget] = useState<AiPreviewTarget>();
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog);
 
   const handleProviderChange = (nextProvider: AiProvider) => {
     const prevDefaultUrl = defaultAiBaseUrls[provider];
@@ -688,7 +687,7 @@ function AiAssistantSettingsDialog({
 
       <div className="dialog-actions">
         <button type="button" disabled={saving} onClick={onClose}>
-          Close
+          {messages.closeButton}
         </button>
         <button
           type="button"
@@ -701,7 +700,7 @@ function AiAssistantSettingsDialog({
           }
           onClick={() => void save(false)}
         >
-          Apply
+          {messages.applyButton}
         </button>
       </div>
 
@@ -713,6 +712,7 @@ function AiAssistantSettingsDialog({
 }
 
 export function AiAssistantControl() {
+  const { messages } = useMessages();
   const [dialogState, setDialogState] = useState<AiState>();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
@@ -751,7 +751,7 @@ export function AiAssistantControl() {
           void open();
         }}
       >
-        AI assistant
+        {messages.aiAssistantButton}
       </CommandButton>
       {error && <span role="alert">{error}</span>}
       {dialogState && (

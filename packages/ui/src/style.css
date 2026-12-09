@@ -149,9 +149,48 @@ input[aria-disabled='true'] {
   opacity: 0.5;
 }
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex='0']:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
+}
+.skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  text-decoration: none;
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 8px 14px;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+  font-weight: 600;
+}
+main:focus {
+  outline: none;
 }
 .app {
   display: flex;
@@ -3766,4 +3805,39 @@ aside.refs h3.ref-section-heading::before {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--sidebar);
+}
+.command-domain-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.command-domain-tabs [role='tab'] {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.command-domain-tabs [role='tab'][aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--commandSelection);
+  color: var(--text);
+  font-weight: 600;
+}
+.command-file-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--commandBorder);
+  border-radius: 5px;
+  background: var(--sidebar);
+}
+.command-file-context button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.command-file-context strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

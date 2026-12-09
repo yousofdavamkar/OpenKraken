@@ -23,6 +23,7 @@ test('AppSettings persists external tools and user preferences atomically across
     revision: 0,
     reopenLastTabOnLaunch: false,
     autoFetchInterval: 0,
+    language: 'system',
     repoPreferences: {},
     initialized: false,
     warning: null,
@@ -39,11 +40,12 @@ test('AppSettings persists external tools and user preferences atomically across
     /changed/,
   );
 
-  const savedPrefs = await first.savePreferences(true, 15, 0);
+  const savedPrefs = await first.savePreferences(true, 15, 0, 'es');
   expect(savedPrefs).toMatchObject({
     revision: 1,
     reopenLastTabOnLaunch: true,
     autoFetchInterval: 15,
+    language: 'es',
     initialized: true,
     warning: null,
   });
@@ -74,6 +76,7 @@ test('AppSettings persists external tools and user preferences atomically across
     revision: 2,
     reopenLastTabOnLaunch: true,
     autoFetchInterval: 15,
+    language: 'es',
     repoPreferences: {
       [repoId]: { autoFetchInterval: 5, historyColumns: { author: 200 } },
     },
@@ -132,4 +135,30 @@ test('AppSettings migrates legacy preferences once and preserves corrupt setting
   } finally {
     await rm(damagedDir, { recursive: true, force: true });
   }
+});
+
+test('AppSettings loads legacy preferences without a language field as system', async () => {
+  profile = await mkdtemp(join(tmpdir(), 'ok-app-settings-legacy-lang-'));
+  await writeFile(
+    join(profile, 'settings.json'),
+    JSON.stringify({
+      version: 1,
+      preferences: {
+        revision: 3,
+        reopenLastTabOnLaunch: true,
+        autoFetchInterval: 5,
+        repoPreferences: {},
+      },
+    }),
+  );
+  const store = new AppSettings(profile);
+  expect(await store.readPreferences()).toEqual({
+    revision: 3,
+    reopenLastTabOnLaunch: true,
+    autoFetchInterval: 5,
+    language: 'system',
+    repoPreferences: {},
+    initialized: true,
+    warning: null,
+  });
 });

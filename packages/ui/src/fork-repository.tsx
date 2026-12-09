@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import {
   providerRepositoryNameSchema,
   type ProviderAccount,
@@ -39,9 +40,9 @@ export function ForkRepositoryDialog({
   const [uncertain, setUncertain] = useState(false);
   const [receipt, setReceipt] = useState<ProviderRepository>();
 
+  useDialogFocusRestore(dialog);
   useEffect(() => {
     alive.current = true;
-    dialog.current?.showModal();
     return () => {
       alive.current = false;
       if (active.current) void window.openkraken.cancel(active.current);

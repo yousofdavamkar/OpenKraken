@@ -1,5 +1,6 @@
 import { editorTheme } from './editor-theme.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useDialogFocusRestore } from './dialog-focus.js';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -82,12 +83,14 @@ function Draft({
   loaded: { file, recovered, session, storageError },
   busy,
   error,
+  returnFocusTo,
   onClose,
   onSave,
 }: {
   loaded: Loaded;
   busy: boolean;
   error?: string;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
   onSave: (options: SaveWorkingFile) => Promise<boolean>;
 }) {
@@ -157,9 +160,7 @@ function Draft({
     if (dirty) setClosing(true);
     else void finish(true);
   };
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useDialogFocusRestore(dialog, { returnFocusTo });
   return (
     <dialog
       ref={dialog}
@@ -264,6 +265,7 @@ export function WorkingFileEditor({
   pathBytes,
   busy,
   error,
+  returnFocusTo,
   onClose,
   onSave,
 }: {
@@ -271,11 +273,16 @@ export function WorkingFileEditor({
   pathBytes: string;
   busy: boolean;
   error?: string;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
   onSave: (options: SaveWorkingFile) => Promise<boolean>;
 }) {
   const [loaded, setLoaded] = useState<Loaded>();
   const [loadError, setLoadError] = useState('');
+  const fallbackFocus = useRef<HTMLElement | null>(
+    returnFocusTo ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null),
+  );
   useEffect(() => {
     const id = crypto.randomUUID();
     const session = new WorkingFileDraftSession();
@@ -316,7 +323,14 @@ export function WorkingFileEditor({
     };
   }, [repoId, pathBytes]);
   return loaded ? (
-    <Draft loaded={loaded} busy={busy} error={error} onClose={onClose} onSave={onSave} />
+    <Draft
+      loaded={loaded}
+      busy={busy}
+      error={error}
+      returnFocusTo={returnFocusTo ?? fallbackFocus.current}
+      onClose={onClose}
+      onSave={onSave}
+    />
   ) : (
     <div role={loadError ? 'alert' : 'status'}>
       {loadError || 'Loading working file…'} <button onClick={onClose}>Cancel editor</button>

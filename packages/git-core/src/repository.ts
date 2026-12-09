@@ -60,6 +60,7 @@ import { commitFiles } from './commit-files.js';
 import { commitSignature } from './commit-signature.js';
 import { blame } from './blame.js';
 import { fileHistory } from './file-history.js';
+import { trackedFiles } from './tracked-files.js';
 import { commitComparison } from './file-comparison.js';
 import { WorkingTree } from './working-tree.js';
 import { Worktrees, type WorktreePrunePlan } from './worktrees.js';
@@ -1004,6 +1005,20 @@ export class RepositoryService {
         fileHistory(
           (args, settings) => this.run(args, { cwd: repo.path, ...settings }),
           options,
+          signal,
+        ),
+      signal,
+    );
+  }
+  trackedFiles(id: string, signal?: AbortSignal) {
+    const repo = this.repositories.get(id);
+    if (!repo) throw new GitError('UNKNOWN_REPOSITORY', 'Open this repository first');
+    return this.queue(repo.commonDir).run(
+      false,
+      () =>
+        trackedFiles(
+          (args, settings) => this.run(args, { cwd: repo.path, ...settings }),
+          { isBare: repo.isBare, headOid: repo.head.oid },
           signal,
         ),
       signal,
