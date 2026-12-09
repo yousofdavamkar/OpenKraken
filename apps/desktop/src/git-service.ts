@@ -501,6 +501,11 @@ async function executeGit(
       kind: 'workingState',
       state: await git.patch(request.repoId, request.options, signal),
     };
+  if (request.method === 'discardLines')
+    return {
+      kind: 'workingState',
+      state: await git.discardLines(request.repoId, request.options, signal),
+    };
   if (request.method === 'discardPreview')
     return {
       kind: 'discardPreview',
@@ -676,6 +681,7 @@ parent.on('message', (event) => {
     'pruneWorktrees',
     'files',
     'patch',
+    'discardLines',
     'discard',
     'commit',
     'undo',

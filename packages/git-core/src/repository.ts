@@ -18,6 +18,7 @@ import type {
   BlameLine,
   CloneOptions,
   PatchOptions,
+  DiscardLinesOptions,
   ReferenceOptions,
   RemoteOptions,
   PushSelection,
@@ -48,6 +49,7 @@ import { HistoryCursor } from './history.js';
 import { Remotes, transportError } from './remotes.js';
 import { predictMerge } from './merge-prediction.js';
 import { commitFiles } from './commit-files.js';
+import { commitSignature } from './commit-signature.js';
 import { blame } from './blame.js';
 import { fileHistory } from './file-history.js';
 import { commitComparison } from './file-comparison.js';
@@ -275,18 +277,27 @@ export class RepositoryService {
       if (signal?.aborted) throw new GitError('CANCELLED', 'Operation cancelled');
       if (++visited > 5000)
         throw new GitError('DISCOVERY_LIMIT', 'Folder scan exceeded 5,000 directories');
-      if (
-        (await exists(join(folder, '.git'))) ||
-        ((await exists(join(folder, 'HEAD'))) && (await exists(join(folder, 'objects'))))
-      ) {
+      const hasGit = await exists(join(folder, '.git'));
+      const isBare =
+        !hasGit && (await exists(join(folder, 'HEAD'))) && (await exists(join(folder, 'objects')));
+      if (hasGit || isBare) {
         try {
           found.add((await this.open(folder, signal)).path);
         } catch (error) {
           if (signal?.aborted) throw error;
         }
+        if (isBare) return;
       }
       if (!remaining) return;
-      const entries = await readdir(folder, { withFileTypes: true });
+      let entries;
+      try {
+        entries = await readdir(folder, { withFileTypes: true });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (remaining < depth && (code === 'EACCES' || code === 'EPERM' || code === 'ENOENT'))
+          return;
+        throw error;
+      }
       for (const entry of entries)
         if (
           entry.isDirectory() &&
@@ -936,6 +947,20 @@ export class RepositoryService {
       signal,
     );
   }
+  commitSignature(id: string, oid: string, signal?: AbortSignal) {
+    const repo = this.repositories.get(id);
+    if (!repo) throw new GitError('UNKNOWN_REPOSITORY', 'Open this repository first');
+    return this.queue(repo.commonDir).run(
+      false,
+      () =>
+        commitSignature(
+          (args, options) => this.run(args, { cwd: repo.path, ...options }),
+          oid,
+          signal,
+        ),
+      signal,
+    );
+  }
   commitComparison(id: string, options: CommitComparisonOptions, signal?: AbortSignal) {
     const repo = this.repositories.get(id);
     if (!repo) throw new GitError('UNKNOWN_REPOSITORY', 'Open this repository first');
@@ -1373,6 +1398,14 @@ export class RepositoryService {
   patch(id: string, options: PatchOptions, signal?: AbortSignal) {
     const work = this.working(id);
     return this.queue(work.repo.commonDir).run(true, () => work.patch(options, signal), signal);
+  }
+  discardLines(id: string, options: DiscardLinesOptions, signal?: AbortSignal) {
+    const work = this.working(id);
+    return this.queue(work.repo.commonDir).run(
+      true,
+      () => work.discardLines(options, signal),
+      signal,
+    );
   }
   discardPreview(id: string, paths: string[], signal?: AbortSignal) {
     const work = this.working(id);

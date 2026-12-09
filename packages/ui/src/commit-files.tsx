@@ -10,7 +10,56 @@ import {
 const FileComparisonDialog = lazy(() =>
   import('./file-comparison.js').then((module) => ({ default: module.FileComparisonDialog })),
 );
-import type { ChangedFile, CommitFiles } from '@openkraken/ipc-contract';
+import type { ChangedFile, CommitFiles, CommitSignature } from '@openkraken/ipc-contract';
+
+const signatureLabels: Record<CommitSignature['status'], string> = {
+  valid: 'Verified',
+  bad: 'Bad signature',
+  'unknown-validity': 'Untrusted / Unknown validity',
+  expired: 'Expired',
+  'expired-key': 'Expired',
+  'revoked-key': 'Revoked',
+  'cannot-check': 'Key unavailable',
+  unsigned: 'Unsigned',
+};
+
+function CommitSignatureBadge({ signature }: { signature: CommitSignature }) {
+  const label = signatureLabels[signature.status];
+  const primaryKey = signature.fingerprint ?? signature.keyId;
+  const distinctKeyId =
+    signature.keyId && signature.fingerprint && signature.keyId !== signature.fingerprint
+      ? signature.keyId
+      : undefined;
+  return (
+    <div
+      className="commit-signature"
+      data-testid="commit-signature"
+      data-signature-status={signature.status}
+      aria-label={`Commit signature: ${label}`}
+    >
+      <div className="commit-signature-header">
+        <span className={`badge signature signature-${signature.status}`}>{label}</span>
+        {signature.status === 'expired-key' && (
+          <span className="signature-detail">Signing key expired</span>
+        )}
+        {signature.trust && signature.trust !== 'undefined' && (
+          <span className="signature-detail">Trust: {signature.trust}</span>
+        )}
+      </div>
+      {signature.signer && <p className="signature-meta">Signer: {signature.signer}</p>}
+      {distinctKeyId && (
+        <p className="signature-meta">
+          Key ID: <code>{distinctKeyId}</code>
+        </p>
+      )}
+      {primaryKey && (
+        <p className="signature-meta">
+          {distinctKeyId ? 'Fingerprint' : 'Key'}: <code>{primaryKey}</code>
+        </p>
+      )}
+    </div>
+  );
+}
 export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string }) {
   const [selected, setSelected] = useState<{
     pathBytes: string;
@@ -70,6 +119,7 @@ export function CommitFilesPanel({ repoId, oid }: { repoId: string; oid: string 
   };
   return (
     <section aria-label="Commit file changes">
+      {data?.signature && <CommitSignatureBadge signature={data.signature} />}
       <h3>Changed files{data && ` · ${data.files.length}`}</h3>
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading changed files…</p>}

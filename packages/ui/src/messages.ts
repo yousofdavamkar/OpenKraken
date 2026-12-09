@@ -16,6 +16,7 @@ const en = {
   skipGuide: 'Skip guide',
   replayGuide: 'Getting started',
   openRepository: 'Open a repository',
+  scanFolder: 'Scan folder',
   localGit: 'Uses Git installed on your computer · No account required',
 };
 const es = {
@@ -35,6 +36,7 @@ const es = {
   skipGuide: 'Omitir la guía',
   replayGuide: 'Primeros pasos',
   openRepository: 'Abrir un repositorio',
+  scanFolder: 'Escanear carpeta',
   localGit: 'Usa el Git instalado en tu equipo · No necesitas una cuenta',
 } satisfies Record<keyof typeof en, string>;
 

@@ -19,6 +19,7 @@ import { History } from './history.js';
 import { NewReferences } from './references.js';
 import { GitProgress } from './git-progress.js';
 import { CloneDialog } from './clone.js';
+import { DiscoverDialog } from './discover.js';
 import { Issues } from './issues.js';
 import { PullRequests } from './pull-requests.js';
 import { ProviderAccountsControl } from './providers.js';
@@ -67,6 +68,11 @@ function App() {
   const openClone = () => {
     useRepository.setState({ error: undefined });
     setClone(true);
+  };
+  const [discover, setDiscover] = useState(false);
+  const openDiscover = () => {
+    useRepository.setState({ error: undefined });
+    setDiscover(true);
   };
   const branchInput = useRef<HTMLInputElement>(null);
   const initLauncher = useRef<HTMLElement | null>(null);
@@ -183,6 +189,9 @@ function App() {
           <CommandButton command="repository.open" onClick={open} disabled={!!busy}>
             Open repository
           </CommandButton>
+          <CommandButton command="repository.discover" onClick={openDiscover} disabled={!!busy}>
+            Scan folder
+          </CommandButton>
           <CommandButton
             command="repository.init"
             onClick={() => (init ? setInit(false) : beginInit())}
@@ -209,6 +218,7 @@ function App() {
         </div>
       </div>
       {clone && <CloneDialog close={() => setClone(false)} />}
+      {discover && <DiscoverDialog onClose={() => setDiscover(false)} />}
       <GitProgress />
       <Authentication />
       <GitEditors />
@@ -318,6 +328,7 @@ function App() {
             open,
             clone: openClone,
             init: beginInit,
+            discover: openDiscover,
           }}
           busy={!!busy}
         />

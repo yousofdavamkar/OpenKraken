@@ -46,6 +46,8 @@ import {
   type WorkingState,
   type WorkingDiff,
   type PatchOptions,
+  discardLinesOptionsSchema,
+  type DiscardLinesOptions,
   type Repository,
 } from '@openkraken/ipc-contract';
 import { workingComparison } from './working-comparison.js';
@@ -61,7 +63,7 @@ import { GitProgressLines, redactGitMessage } from './progress.js';
 import { RepositoryQueue } from './queue.js';
 import { FileBackups, fileImageSchema, sameImages, type FileImage } from './file-backups.js';
 import { BranchConfiguration } from './branch-config.js';
-import { parsePatch, selectPatch } from './patch.js';
+import { parsePatch, selectDiscardPatch, selectPatch } from './patch.js';
 import { StatusParser, NulDecoder } from './parsers.js';
 import { providerTransportSettings } from './provider-transport.js';
 const MAX_INDEX = 32 * 1024 * 1024;
@@ -1515,6 +1517,8 @@ export class WorkingTree {
       return unsupported('Use whole-file controls for filenames that are not UTF-8');
     if (entry.kind === 'rename' || entry.kind === 'conflict')
       return unsupported('Use whole-file controls for renames and unresolved conflicts');
+    if (entry.submodule.startsWith('S'))
+      return unsupported('Links and type changes require whole-file controls');
     let temporary: string | undefined,
       indexFile = sourceIndex;
     try {
@@ -1557,14 +1561,26 @@ export class WorkingTree {
       if (raw.split('\n').length > 10000)
         return unsupported('Diff exceeds 10,000 lines; use whole-file controls');
       const file = parsePatch(raw, path);
-      const partialReason = file.binary
+      let partialReason = file.binary
         ? 'Binary content requires whole-file controls'
-        : !/^100(?:644|755)$/.test(side === 'index' ? file.newMode : file.oldMode)
+        : !/^100(?:644|755)$/.test(file.oldMode) || !/^100(?:644|755)$/.test(file.newMode)
           ? 'Links and type changes require whole-file controls'
           : !file.hunks.length
             ? 'No selectable text changes; use whole-file controls for mode-only changes'
             : undefined;
-      return { ...file, pathBytes, side, token: hash(raw + pathBytes + side), partialReason };
+      let worktreeStamp = '';
+      if (side === 'worktree' && !partialReason) {
+        worktreeStamp = await this.backups.stamp(pathBytes, signal);
+        if (worktreeStamp === 'symlink' || worktreeStamp === 'other')
+          partialReason = 'Links and type changes require whole-file controls';
+      }
+      return {
+        ...file,
+        pathBytes,
+        side,
+        token: hash(raw + pathBytes + side + worktreeStamp),
+        partialReason,
+      };
     } catch (error) {
       if (error instanceof GitError && error.code === 'OUTPUT_LIMIT')
         return unsupported('Diff exceeds 2 MiB; use whole-file controls');
@@ -1594,6 +1610,46 @@ export class WorkingTree {
         );
       },
       signal,
+    );
+  }
+  async discardLines(input: DiscardLinesOptions, signal?: AbortSignal) {
+    const options = discardLinesOptionsSchema.parse(input);
+    await this.paths([options.pathBytes], signal);
+    return this.transaction(
+      'Discard lines',
+      async (indexFile, before) => {
+        const diff = await this.diff(options.pathBytes, 'worktree', signal, indexFile);
+        if (diff.token !== options.token)
+          throw new GitError(
+            'STALE_DIFF',
+            'The file changed since this preview. Reopen it before discarding lines.',
+          );
+        if (diff.partialReason) throw new GitError('PARTIAL_UNSUPPORTED', diff.partialReason);
+        const currentFile = before.files?.[0];
+        if (!currentFile || currentFile.kind === 'symlink')
+          throw new GitError(
+            'PARTIAL_UNSUPPORTED',
+            'Links and type changes require whole-file controls',
+          );
+        const { patch, deletesFile } = selectDiscardPatch(diff, options.lines);
+        if (!deletesFile && (currentFile.bytes ?? 0) + Buffer.byteLength(patch) > 64 * 1024 * 1024)
+          throw new GitError('UNDO_LIMIT', 'Restored content exceeds the 64 MiB discard limit');
+        await this.backups.assertCurrent(before.files!, 'STALE_DIFF');
+        if (deletesFile) {
+          await this.backups.trash(currentFile, signal);
+          return;
+        }
+        await this.run(['apply', '--recount', '--unidiff-zero', '--whitespace=nowarn', '-'], {
+          indexFile,
+          stdin: patch,
+          signal,
+          readOnly: false,
+        });
+        if (currentFile.kind === 'file' && currentFile.mode !== undefined)
+          await this.backups.setMode(options.pathBytes, currentFile.mode);
+      },
+      signal,
+      [options.pathBytes],
     );
   }
   private async pruneFiles(journal: Journal) {

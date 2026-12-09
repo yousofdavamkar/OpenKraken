@@ -497,12 +497,42 @@ export const changedFileSchema = z
     similarity: z.number().int().min(0).max(100).optional(),
   })
   .strict();
+export const commitSignatureCodeSchema = z.enum(['G', 'B', 'U', 'X', 'Y', 'R', 'E', 'N']);
+export const commitSignatureStatusSchema = z.enum([
+  'valid',
+  'bad',
+  'unknown-validity',
+  'expired',
+  'expired-key',
+  'revoked-key',
+  'cannot-check',
+  'unsigned',
+]);
+export const commitSignatureTrustSchema = z.enum([
+  'ultimate',
+  'fully',
+  'marginal',
+  'never',
+  'undefined',
+]);
+export const commitSignatureSchema = z
+  .object({
+    code: commitSignatureCodeSchema,
+    status: commitSignatureStatusSchema,
+    signer: z.string().max(1024).optional(),
+    keyId: z.string().max(256).optional(),
+    fingerprint: z.string().max(256).optional(),
+    trust: commitSignatureTrustSchema.optional(),
+  })
+  .strict();
+export type CommitSignature = z.infer<typeof commitSignatureSchema>;
 export const commitFilesSchema = z
   .object({
     commit: oidSchema,
     parent: oidSchema.optional(),
     parents: z.array(oidSchema).max(1024),
     files: z.array(changedFileSchema).max(10000),
+    signature: commitSignatureSchema.optional(),
   })
   .strict();
 export type ChangedFile = z.infer<typeof changedFileSchema>;
@@ -516,6 +546,23 @@ export const patchOptionsSchema = z
   })
   .strict();
 export type PatchOptions = z.infer<typeof patchOptionsSchema>;
+export const discardLinesOptionsSchema = z
+  .object({
+    pathBytes: pathBytesSchema,
+    token: z.string().regex(/^[0-9a-f]{64}$/),
+    lines: z.array(z.number().int().nonnegative()).min(1).max(10000),
+  })
+  .strict();
+export type DiscardLinesOptions = z.infer<typeof discardLinesOptionsSchema>;
+export const discoveredRepositorySchema = z
+  .object({
+    id: z.string().uuid(),
+    name: z.string().min(1).max(1024),
+    relativePath: z.string().min(1).max(32768),
+    path: z.string().min(1).max(32768),
+  })
+  .strict();
+export type DiscoveredRepository = z.infer<typeof discoveredRepositorySchema>;
 export const workingDiffSchema = z.object({
   path: z.string(),
   pathBytes: pathBytesSchema,
@@ -1240,6 +1287,14 @@ const workingRequests = [
       method: z.literal('patch'),
       repoId: repoIdSchema,
       options: patchOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: requestId,
+      method: z.literal('discardLines'),
+      repoId: repoIdSchema,
+      options: discardLinesOptionsSchema,
     })
     .strict(),
   z
@@ -1998,6 +2053,14 @@ export const requestSchema = z.discriminatedUnion('method', [
       repoId: z.string().regex(/^[0-9a-f]{64}$/),
     })
     .strict(),
+  // Opens a repository discovered in this session; the main process owns its path.
+  z
+    .object({
+      id: requestId,
+      method: z.literal('openDiscoveredRepository'),
+      discoveryId: z.string().uuid(),
+    })
+    .strict(),
   z
     .object({ id: requestId, method: z.literal('init'), branch: z.string().min(1).max(200) })
     .strict(),
@@ -2421,7 +2484,14 @@ export const resultSchema = z.discriminatedUnion('kind', [
     truncated: z.boolean(),
   }),
   z.object({ kind: z.literal('snapshot'), snapshot: snapshotSchema }),
-  z.object({ kind: z.literal('discovery'), paths: z.array(z.string()) }),
+  z
+    .object({
+      kind: z.literal('discovery'),
+      paths: z.array(z.string()),
+      root: z.string().max(32768).optional(),
+      repositories: z.array(discoveredRepositorySchema).max(5000).optional(),
+    })
+    .strict(),
   z.object({ kind: z.literal('cancelled') }),
   z.object({
     kind: z.literal('error'),
@@ -2606,6 +2676,7 @@ const snapshotMethods = [
   'openWorktree',
   'repositoryLinkOpen',
   'reopenRepository',
+  'openDiscoveredRepository',
   'refresh',
 ] as const;
 export function validateResponseFormat(format: unknown, method: string): void {

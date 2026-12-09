@@ -154,6 +154,55 @@ export class FileBackups {
       if (persist) await rm(temporary, { force: true });
     }
   }
+  async stamp(pathBytes: string, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) throw new GitError('CANCELLED', 'Operation cancelled');
+    const path = await this.path(pathBytes);
+    let info;
+    try {
+      info = await lstat(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+      throw error;
+    }
+    if (info.isSymbolicLink()) return 'symlink';
+    if (!info.isFile()) return 'other';
+    if (info.size > 2 * 1024 * 1024)
+      return `stat:${info.mode & 0o777}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const buffer = Buffer.alloc(info.size + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        if (signal?.aborted) throw new GitError('CANCELLED', 'Operation cancelled');
+        const { bytesRead } = await file.read(buffer, length, buffer.length - length, null);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      const after = await lstat(path);
+      if (
+        !after.isFile() ||
+        length !== info.size ||
+        info.ino !== after.ino ||
+        info.dev !== after.dev ||
+        info.size !== after.size ||
+        info.mtimeMs !== after.mtimeMs ||
+        info.ctimeMs !== after.ctimeMs
+      )
+        throw new GitError('FILE_CHANGED', 'The file changed while reading its preview');
+      const digest = createHash('sha256').update(buffer.subarray(0, length)).digest('hex');
+      return `file:${info.mode & 0o777}:${digest}`;
+    } finally {
+      await file.close();
+    }
+  }
+  async setMode(pathBytes: string, mode: number) {
+    if (process.platform === 'win32') return;
+    const path = await this.path(pathBytes);
+    const info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink())
+      throw new GitError('UNSAFE_PATH', 'Refusing to change permissions on a non-file');
+    if ((info.mode & 0o777) !== mode) await chmod(path, mode);
+  }
   async read(pathBytes: string, limit: number, signal?: AbortSignal) {
     const image = await this.one(pathBytes, false, signal);
     if (image.kind === 'symlink') return { image, bytes: Buffer.from(image.target!, 'base64') };

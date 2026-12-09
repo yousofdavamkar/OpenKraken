@@ -70,6 +70,11 @@ export const commandCatalog = {
     category: 'Repository',
     keywords: 'folder browse local',
   },
+  'repository.discover': {
+    label: 'Scan folder for repositories',
+    category: 'Repository',
+    keywords: 'discover scan folder find local repositories',
+  },
   'repository.clone': {
     label: 'Clone repository',
     category: 'Repository',
