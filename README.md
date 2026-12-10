@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/yousofdavamkar/OpenKraken/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-53d7c4?style=flat-square" alt="Release v0.2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-53d7c4?style=flat-square" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-102023?style=flat-square" alt="Platforms: Linux, macOS, Windows" />
   <img src="https://img.shields.io/badge/architectures-AMD64%20%7C%20ARM64-102023?style=flat-square" alt="Architectures: AMD64, ARM64" />
   <img src="https://img.shields.io/badge/Electron-45.2.1-47848f?style=flat-square" alt="Electron 45.2.1" />
@@ -296,4 +297,4 @@ OPENKRAKEN_LFS_TEST=1 xvfb-run -a pnpm exec playwright test tests/e2e/lfs.test.t
 
 ## License
 
-No open-source license has been granted yet (`LicenseRef-AllRightsReserved`). OpenKraken is an independent implementation built from public Git and Electron documentation with no proprietary application code or assets.
+Licensed under the [MIT License](LICENSE). OpenKraken is an independent open-source implementation built from public Git and Electron documentation with no proprietary application code or assets.

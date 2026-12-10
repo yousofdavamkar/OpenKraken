@@ -2,6 +2,7 @@
   "name": "openkraken",
   "version": "0.2.0",
   "macBuildNumber": 2,
+  "license": "MIT",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",
